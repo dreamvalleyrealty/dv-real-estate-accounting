@@ -55,7 +55,7 @@ const signedRow = (row, headers) => {
   if (!date || !signed || !description) return null;
   return {transaction_date:date,description,reference:reference||null,debit_amount:debit,credit_amount:credit,amount:Math.round(signed*100)/100};
 };
-async function parseFile(file) {
+async function parseFile(file, periodStart, periodEnd) {
   const ext=file.name.split(".").pop().toLowerCase();
   if (ext==="csv" || ext==="xls" || ext==="xlsx") {
     const wb=XLSX.read(await file.arrayBuffer(),{type:"array",cellDates:true});
@@ -71,29 +71,74 @@ async function parseFile(file) {
   if (ext==="pdf") {
     const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;
     const rows=[];
+    const monthMap={JAN:1,FEB:2,MAR:3,APR:4,MAY:5,JUN:6,JUL:7,AUG:8,SEP:9,OCT:10,NOV:11,DEC:12};
+    const startYear=Number(String(periodStart||"").slice(0,4))||new Date().getFullYear();
+    const endYear=Number(String(periodEnd||"").slice(0,4))||startYear;
+    const resolveTDDate=(token)=>{
+      const match=clean(token).toUpperCase().match(/^(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\\s*(\\d{1,2})$/);
+      if(!match)return "";
+      const month=monthMap[match[1]],day=Number(match[2]);
+      const candidates=[...new Set([startYear,endYear,startYear-1,endYear+1])].map(year=>({year,date:[year,String(month).padStart(2,"0"),String(day).padStart(2,"0")].join("-")}));
+      const inPeriod=candidates.find(x=>x.date>=periodStart&&x.date<=periodEnd);
+      const chosen=inPeriod||candidates.find(x=>x.year===endYear)||candidates[0];
+      const d=new Date(chosen.date+"T00:00:00");
+      return d.getFullYear()===chosen.year&&d.getMonth()+1===month&&d.getDate()===day?chosen.date:"";
+    };
     for(let pageNo=1;pageNo<=pdf.numPages;pageNo++){
-      const page=await pdf.getPage(pageNo),content=await page.getTextContent(),groups=new Map();
-      for(const item of content.items){
-        if(!item.str?.trim()) continue;
-        const y=Math.round(item.transform?.[5]||0);
-        if(!groups.has(y)) groups.set(y,[]);
-        groups.get(y).push({x:item.transform?.[4]||0,text:item.str});
-      }
-      const lines=[...groups.entries()].sort((a,b)=>b[0]-a[0]).map(([,items])=>items.sort((a,b)=>a.x-b.x).map(x=>x.text).join(" ").replace(/\s+/g," ").trim());
-      for(const line of lines){
-        const dm=line.match(/^(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\s+(.+)$/);
-        if(!dm) continue;
-        const nums=[...dm[2].matchAll(/\(?-?\$?\d[\d,]*\.\d{2}\)?/g)];
-        if(!nums.length) continue;
-        // PDF statement layouts vary. Use the last transaction-like value and require manual matching.
-        const token=nums.length>1?nums[nums.length-2][0]:nums[0][0];
-        const signed=amount(token);
-        if(!signed) continue;
-        const description=dm[2].slice(0,dm[2].lastIndexOf(token)).replace(/\s+/g," ").trim()||"PDF statement transaction";
-        rows.push({transaction_date:dateValue(dm[1]),description,reference:null,debit_amount:signed<0?Math.abs(signed):0,credit_amount:signed>0?signed:0,amount:signed});
+      const page=await pdf.getPage(pageNo),content=await page.getTextContent();
+      const items=content.items.filter(item=>item.str?.trim()).map(item=>({x:Number(item.transform?.[4]||0),y:Number(item.transform?.[5]||0),text:clean(item.str)}));
+      const pageText=items.map(x=>x.text).join(" ").toUpperCase();
+      // TD Canada Trust statements place the date after the debit and credit columns.
+      if(pageText.includes("DESCRIPTION")&&pageText.includes("CHEQUE/DEBIT")&&pageText.includes("DEPOSIT/CREDIT")&&pageText.includes("BALANCE")){
+        const sorted=[...items].sort((a,b)=>b.y-a.y||a.x-b.x);
+        const groups=[];
+        for(const item of sorted){
+          let group=groups.find(g=>Math.abs(g.y-item.y)<=2.2);
+          if(!group){group={y:item.y,items:[]};groups.push(group);}
+          group.items.push(item);
+        }
+        for(const group of groups){
+          const line=group.items.sort((a,b)=>a.x-b.x);
+          const dateItem=line.find(x=>x.x>=390&&x.x<465&&/^(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\\s*\\d{1,2}$/i.test(x.text));
+          if(!dateItem)continue;
+          const transactionDate=resolveTDDate(dateItem.text);
+          if(!transactionDate)continue;
+          const description=line.filter(x=>x.x>=55&&x.x<205).map(x=>x.text).join(" ").replace(/\\s+/g," ").trim();
+          const debitItem=line.find(x=>x.x>=205&&x.x<305&&/\\d[\\d,]*\\.\\d{2}/.test(x.text));
+          const creditItem=line.find(x=>x.x>=305&&x.x<395&&/\\d[\\d,]*\\.\\d{2}/.test(x.text));
+          const debit=debitItem?Math.abs(amount(debitItem.text)):0;
+          const credit=creditItem?Math.abs(amount(creditItem.text)):0;
+          if((debit>0)===(credit>0))continue;
+          const signed=Math.round((credit-debit)*100)/100;
+          rows.push({transaction_date:transactionDate,description:description||"TD bank transaction",reference:null,debit_amount:debit,credit_amount:credit,amount:signed});
+        }
+        if(rows.length)break;
       }
     }
-    if(!rows.length) throw new Error("This PDF does not expose a readable transaction table. Export the statement as CSV/Excel, or use a text-based PDF from online banking.");
+    if(!rows.length){
+      for(let pageNo=1;pageNo<=pdf.numPages;pageNo++){
+        const page=await pdf.getPage(pageNo),content=await page.getTextContent(),groups=new Map();
+        for(const item of content.items){
+          if(!item.str?.trim())continue;
+          const y=Math.round(item.transform?.[5]||0);
+          if(!groups.has(y))groups.set(y,[]);
+          groups.get(y).push({x:item.transform?.[4]||0,text:item.str});
+        }
+        const lines=[...groups.entries()].sort((a,b)=>b[0]-a[0]).map(([,items])=>items.sort((a,b)=>a.x-b.x).map(x=>x.text).join(" ").replace(/\\s+/g," ").trim());
+        for(const line of lines){
+          const dm=line.match(/^(\\d{4}-\\d{1,2}-\\d{1,2}|\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4})\\s+(.+)$/);
+          if(!dm)continue;
+          const nums=[...dm[2].matchAll(/\\(?-?\\$?\\d[\\d,]*\\.\\d{2}\\)?/g)];
+          if(!nums.length)continue;
+          const token=nums.length>1?nums[nums.length-2][0]:nums[0][0];
+          const signed=amount(token);
+          if(!signed)continue;
+          const description=dm[2].slice(0,dm[2].lastIndexOf(token)).replace(/\\s+/g," ").trim()||"PDF statement transaction";
+          rows.push({transaction_date:dateValue(dm[1]),description,reference:null,debit_amount:signed<0?Math.abs(signed):0,credit_amount:signed>0?signed:0,amount:signed});
+        }
+      }
+    }
+    if(!rows.length)throw new Error("This PDF layout could not be read. Export the statement as CSV/Excel or contact support so we can add its bank-specific format.");
     return rows;
   }
   throw new Error("Supported statement formats are PDF, CSV, XLS and XLSX.");
@@ -148,7 +193,7 @@ export default function BankStatementReconciliation({supabase,banks=[],bookTrans
     if(file.size>20*1024*1024)return setError("The statement file must be 20 MB or smaller.");
     setBusy(true);
     try{
-      const parsed=await parseFile(file);
+      const parsed=await parseFile(file,periodStart,periodEnd);
       const inPeriod=parsed.filter(x=>x.transaction_date>=periodStart&&x.transaction_date<=periodEnd);
       if(!inPeriod.length)throw new Error("No transactions were found inside the selected statement period.");
       const digest=await crypto.subtle.digest("SHA-256",await file.arrayBuffer());
