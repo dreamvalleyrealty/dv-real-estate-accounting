@@ -6,7 +6,7 @@ import {jsPDF} from "jspdf";
 const n=v=>Number(v||0);
 const money=v=>new Intl.NumberFormat("en-CA",{style:"currency",currency:"CAD"}).format(n(v));
 const currentYear=String(new Date().getFullYear());
-const serviceMonth=(start,end)=>{if(!start)return "Not recorded";const d=new Date(start+"T12:00:00");if(Number.isNaN(d.getTime()))return "Not recorded";const month=d.toLocaleDateString("en-CA",{month:"long",year:"numeric"});if(end&&end.slice(0,7)!==start.slice(0,7))return month+" – "+new Date(end+"T12:00:00").toLocaleDateString("en-CA",{month:"long",year:"numeric"});return month;};
+const serviceMonth=(start,end)=>{if(!start)return "Needs Review";const d=new Date(start+"T12:00:00");if(Number.isNaN(d.getTime()))return "Not recorded";const month=d.toLocaleDateString("en-CA",{month:"long",year:"numeric"});if(end&&end.slice(0,7)!==start.slice(0,7))return month+" – "+new Date(end+"T12:00:00").toLocaleDateString("en-CA",{month:"long",year:"numeric"});return month;};
 const agentName=a=>[a?.first_name,a?.last_name].filter(Boolean).join(" ")||a?.name||a?.email||"Unmatched agent";
 export default function AgentYearEndExpenses(){
  const [rows,setRows]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState("");
