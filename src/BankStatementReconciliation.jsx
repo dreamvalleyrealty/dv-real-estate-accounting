@@ -75,7 +75,7 @@ async function parseFile(file, periodStart, periodEnd) {
     const startYear=Number(String(periodStart||"").slice(0,4))||new Date().getFullYear();
     const endYear=Number(String(periodEnd||"").slice(0,4))||startYear;
     const resolveTDDate=(token)=>{
-      const match=clean(token).toUpperCase().match(/^(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\\s*(\\d{1,2})$/);
+      const match=clean(token).toUpperCase().match(/^(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s*(\d{1,2})$/);
       if(!match)return "";
       const month=monthMap[match[1]],day=Number(match[2]);
       const candidates=[...new Set([startYear,endYear,startYear-1,endYear+1])].map(year=>({year,date:[year,String(month).padStart(2,"0"),String(day).padStart(2,"0")].join("-")}));
@@ -99,13 +99,13 @@ async function parseFile(file, periodStart, periodEnd) {
         }
         for(const group of groups){
           const line=group.items.sort((a,b)=>a.x-b.x);
-          const dateItem=line.find(x=>x.x>=390&&x.x<465&&/^(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\\s*\\d{1,2}$/i.test(x.text));
+          const dateItem=line.find(x=>x.x>=390&&x.x<465&&/^(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s*\d{1,2}$/i.test(x.text));
           if(!dateItem)continue;
           const transactionDate=resolveTDDate(dateItem.text);
           if(!transactionDate)continue;
-          const description=line.filter(x=>x.x>=55&&x.x<205).map(x=>x.text).join(" ").replace(/\\s+/g," ").trim();
-          const debitItem=line.find(x=>x.x>=205&&x.x<305&&/\\d[\\d,]*\\.\\d{2}/.test(x.text));
-          const creditItem=line.find(x=>x.x>=305&&x.x<395&&/\\d[\\d,]*\\.\\d{2}/.test(x.text));
+          const description=line.filter(x=>x.x>=55&&x.x<205).map(x=>x.text).join(" ").replace(/\s+/g," ").trim();
+          const debitItem=line.find(x=>x.x>=205&&x.x<305&&/\d[\d,]*\.\d{2}/.test(x.text));
+          const creditItem=line.find(x=>x.x>=305&&x.x<395&&/\d[\d,]*\.\d{2}/.test(x.text));
           const debit=debitItem?Math.abs(amount(debitItem.text)):0;
           const credit=creditItem?Math.abs(amount(creditItem.text)):0;
           if((debit>0)===(credit>0))continue;
@@ -124,16 +124,16 @@ async function parseFile(file, periodStart, periodEnd) {
           if(!groups.has(y))groups.set(y,[]);
           groups.get(y).push({x:item.transform?.[4]||0,text:item.str});
         }
-        const lines=[...groups.entries()].sort((a,b)=>b[0]-a[0]).map(([,items])=>items.sort((a,b)=>a.x-b.x).map(x=>x.text).join(" ").replace(/\\s+/g," ").trim());
+        const lines=[...groups.entries()].sort((a,b)=>b[0]-a[0]).map(([,items])=>items.sort((a,b)=>a.x-b.x).map(x=>x.text).join(" ").replace(/\s+/g," ").trim());
         for(const line of lines){
-          const dm=line.match(/^(\\d{4}-\\d{1,2}-\\d{1,2}|\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4})\\s+(.+)$/);
+          const dm=line.match(/^(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\s+(.+)$/);
           if(!dm)continue;
-          const nums=[...dm[2].matchAll(/\\(?-?\\$?\\d[\\d,]*\\.\\d{2}\\)?/g)];
+          const nums=[...dm[2].matchAll(/\(?-?\$?\d[\d,]*\.\d{2}\)?/g)];
           if(!nums.length)continue;
           const token=nums.length>1?nums[nums.length-2][0]:nums[0][0];
           const signed=amount(token);
           if(!signed)continue;
-          const description=dm[2].slice(0,dm[2].lastIndexOf(token)).replace(/\\s+/g," ").trim()||"PDF statement transaction";
+          const description=dm[2].slice(0,dm[2].lastIndexOf(token)).replace(/\s+/g," ").trim()||"PDF statement transaction";
           rows.push({transaction_date:dateValue(dm[1]),description,reference:null,debit_amount:signed<0?Math.abs(signed):0,credit_amount:signed>0?signed:0,amount:signed});
         }
       }
