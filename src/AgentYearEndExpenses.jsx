@@ -39,7 +39,7 @@ export default function AgentYearEndExpenses(){
     const chargeDate=String(c.created_at||"").slice(0,10);
     const base=n(c.base_amount??c.amount),hst=n(c.hst_amount),total=base+hst;
     return {id:"charge-"+c.id,agent_id:c.agent_id,agent:agentName(c.dv_accounting_agents),email:c.dv_accounting_agents?.email||"",agent_number:c.dv_accounting_agents?.agent_number||"",
-     category:c.charge_type||"Agent charge",description:c.description||"",charge_date:chargeDate,payment_date:paymentDate,report_date:paymentDate||chargeDate,
+     category:(String(c.charge_type||"").toUpperCase()==="ADD_ON_SERVICE"&&/^desk\s*fee$/i.test(c.description||""))?"DESK_FEE":(c.charge_type||"Agent charge"),description:c.description||"",charge_date:chargeDate,payment_date:paymentDate,report_date:paymentDate||chargeDate,
      before_hst:base,hst,total,paid:applied?total:Math.min(total,n(c.paid_amount)),outstanding:applied?0:Math.max(0,total-n(c.paid_amount)),
      status:applied?"Applied to commission cheque":(c.status||"Open"),source:"Accounting commission charges",basis:applied?"paid":"charge",cheque_number:cheque?.cheque_number||""};
    });
