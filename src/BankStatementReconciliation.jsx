@@ -55,91 +55,101 @@ const signedRow = (row, headers) => {
   if (!date || !signed || !description) return null;
   return {transaction_date:date,description,reference:reference||null,debit_amount:debit,credit_amount:credit,amount:Math.round(signed*100)/100};
 };
-async function parseFile(file, periodStart, periodEnd) {
+const monthMap={JAN:1,FEB:2,MAR:3,APR:4,MAY:5,JUN:6,JUL:7,AUG:8,SEP:9,OCT:10,NOV:11,DEC:12};
+const parseBankDate=(token,yearHint)=>{
+  const iso=dateValue(token);
+  if(iso)return iso;
+  const m=clean(token).toUpperCase().match(/^(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s*(\d{1,2})(?:\/(\d{2,4}))?$/);
+  if(!m)return "";
+  let year=m[3]?Number(m[3]):Number(yearHint);
+  if(year<100)year+=2000;
+  const month=monthMap[m[1]],day=Number(m[2]);
+  const d=new Date(year,month-1,day);
+  return d.getFullYear()===year&&d.getMonth()===month-1&&d.getDate()===day?[year,String(month).padStart(2,"0"),String(day).padStart(2,"0")].join("-"):"";
+};
+async function parseFile(file) {
   const ext=file.name.split(".").pop().toLowerCase();
-  if (ext==="csv" || ext==="xls" || ext==="xlsx") {
+  if(ext==="pdf"){
+    const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;
+    const pageLines=[];
+    for(let pageNo=1;pageNo<=pdf.numPages;pageNo++){
+      const page=await pdf.getPage(pageNo),content=await page.getTextContent(),groups=[];
+      for(const item of content.items){
+        if(!item.str?.trim())continue;
+        const x=Number(item.transform?.[4]||0),y=Number(item.transform?.[5]||0);
+        let group=groups.find(g=>Math.abs(g.y-y)<=2.2);
+        if(!group){group={y,items:[]};groups.push(group);}
+        group.items.push({x,text:clean(item.str)});
+      }
+      pageLines.push(...groups.sort((a,b)=>b.y-a.y).map(g=>g.items.sort((a,b)=>a.x-b.x)));
+    }
+    const allText=pageLines.map(line=>line.map(x=>x.text).join(" ")).join("\n");
+    const periodMatch=allText.match(/(?:STATEMENT\s+FROM\s*[-–]\s*TO\s*)?((?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s*\d{1,2}\s*\/\s*\d{2,4})\s*[-–]\s*((?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s*\d{1,2}\s*\/\s*\d{2,4})/i);
+    if(!periodMatch)throw new Error("I couldn't read the statement period from this file. Please upload the original bank PDF or a bank-exported Excel/CSV statement.");
+    const periodStart=parseBankDate(periodMatch[1]);
+    const periodEnd=parseBankDate(periodMatch[2]);
+    if(!periodStart||!periodEnd||periodStart>periodEnd)throw new Error("The statement dates could not be interpreted safely. No statement was uploaded.");
+    const openingLine=pageLines.find(line=>line.map(x=>x.text).join(" ").toUpperCase().includes("BALANCE FORWARD"));
+    const openingText=openingLine?.map(x=>x.text).join(" ")||"";
+    const openingNumbers=[...openingText.matchAll(/\(?-?\$?\d[\d,]*\.\d{2}\)?/g)];
+    if(!openingNumbers.length)throw new Error("I found the statement period but couldn't read its opening balance. No statement was uploaded.");
+    const openingBalance=Math.abs(amount(openingNumbers[openingNumbers.length-1][0]));
+    const rows=[];
+    const monthPattern=/^(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s*\d{1,2}$/i;
+    for(const line of pageLines){
+      const dateItem=line.find(x=>monthPattern.test(x.text)&&x.x>=380&&x.x<470);
+      if(!dateItem)continue;
+      const transactionDate=parseBankDate(dateItem.text,periodEnd.slice(0,4));
+      if(!transactionDate||transactionDate<periodStart||transactionDate>periodEnd)continue;
+      const description=line.filter(x=>x.x>=45&&x.x<205).map(x=>x.text).join(" ").replace(/\s+/g," ").trim();
+      const debitItem=line.find(x=>x.x>=205&&x.x<305&&/\d[\d,]*\.\d{2}/.test(x.text));
+      const creditItem=line.find(x=>x.x>=305&&x.x<395&&/\d[\d,]*\.\d{2}/.test(x.text));
+      const debit=debitItem?Math.abs(amount(debitItem.text)):0;
+      const credit=creditItem?Math.abs(amount(creditItem.text)):0;
+      if((debit>0)===(credit>0))continue;
+      rows.push({transaction_date:transactionDate,description:description||"Bank transaction",reference:null,debit_amount:debit,credit_amount:credit,amount:Math.round((credit-debit)*100)/100});
+    }
+    if(!rows.length)throw new Error("The statement period and opening balance were found, but no transaction rows could be read. No statement was uploaded.");
+    const lastTransactionLine=[...pageLines].reverse().find(line=>{
+      const dateItem=line.find(x=>monthPattern.test(x.text)&&x.x>=380&&x.x<470);
+      return dateItem&&parseBankDate(dateItem.text,periodEnd.slice(0,4))>=periodStart&&parseBankDate(dateItem.text,periodEnd.slice(0,4))<=periodEnd&&line.some(x=>x.x>=465&&/\d[\d,]*\.\d{2}/.test(x.text));
+    });
+    const balanceItem=lastTransactionLine?.filter(x=>x.x>=465&&/\d[\d,]*\.\d{2}/.test(x.text)).at(-1);
+    const closingBalance=balanceItem?Math.abs(amount(balanceItem.text)):null;
+    if(closingBalance===null)throw new Error("I found the transactions but couldn't verify the closing balance from the statement. No statement was uploaded.");
+    const total=rows.reduce((sum,row)=>sum+row.amount,0);
+    if(Math.abs(openingBalance+total-closingBalance)>0.01)throw new Error("The extracted transactions do not balance to the statement closing balance. Please check the PDF; no statement was uploaded.");
+    return {metadata:{periodStart,periodEnd,openingBalance,closingBalance},rows};
+  }
+  if(ext==="csv"||ext==="xls"||ext==="xlsx"){
     const wb=XLSX.read(await file.arrayBuffer(),{type:"array",cellDates:true});
     const sheet=wb.Sheets[wb.SheetNames[0]];
     const grid=XLSX.utils.sheet_to_json(sheet,{header:1,defval:"",raw:true});
-    const headerIndex=grid.findIndex(row=>row.some(v=>/date/i.test(clean(v))) && row.some(v=>/description|details|transaction|payee/i.test(clean(v))));
-    if (headerIndex<0) throw new Error("Could not identify the statement columns. Use a CSV or Excel export with Date and Description headings.");
+    const flat=grid.map(row=>row.map(clean).join(" ")).join("\n");
+    const getMoney=patterns=>{
+      for(const line of grid){
+        const text=line.map(clean).join(" ");
+        if(patterns.test(text)){
+          const nums=[...text.matchAll(/\(?-?\$?\d[\d,]*\.\d{2}\)?/g)];
+          if(nums.length)return Math.abs(amount(nums[nums.length-1][0]));
+        }
+      }
+      return null;
+    };
+    const periodMatch=flat.match(/((?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}))\s*(?:to|[-–])\s*((?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}))/i);
+    const headerIndex=grid.findIndex(row=>row.some(v=>/date/i.test(clean(v)))&&row.some(v=>/description|details|transaction|payee/i.test(clean(v))));
+    if(headerIndex<0)throw new Error("Could not identify the transaction columns in this spreadsheet.");
     const headers=grid[headerIndex].map(clean);
     const rows=grid.slice(headerIndex+1).map(row=>signedRow(row,headers)).filter(Boolean);
-    if (!rows.length) throw new Error("No transaction rows could be read. Check that the statement includes Date, Description and Amount (or Debit/Credit) columns.");
-    return rows;
-  }
-  if (ext==="pdf") {
-    const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;
-    const rows=[];
-    const monthMap={JAN:1,FEB:2,MAR:3,APR:4,MAY:5,JUN:6,JUL:7,AUG:8,SEP:9,OCT:10,NOV:11,DEC:12};
-    const startYear=Number(String(periodStart||"").slice(0,4))||new Date().getFullYear();
-    const endYear=Number(String(periodEnd||"").slice(0,4))||startYear;
-    const resolveTDDate=(token)=>{
-      const match=clean(token).toUpperCase().match(/^(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s*(\d{1,2})$/);
-      if(!match)return "";
-      const month=monthMap[match[1]],day=Number(match[2]);
-      const candidates=[...new Set([startYear,endYear,startYear-1,endYear+1])].map(year=>({year,date:[year,String(month).padStart(2,"0"),String(day).padStart(2,"0")].join("-")}));
-      const inPeriod=candidates.find(x=>x.date>=periodStart&&x.date<=periodEnd);
-      const chosen=inPeriod||candidates.find(x=>x.year===endYear)||candidates[0];
-      const d=new Date(chosen.date+"T00:00:00");
-      return d.getFullYear()===chosen.year&&d.getMonth()+1===month&&d.getDate()===day?chosen.date:"";
-    };
-    for(let pageNo=1;pageNo<=pdf.numPages;pageNo++){
-      const page=await pdf.getPage(pageNo),content=await page.getTextContent();
-      const items=content.items.filter(item=>item.str?.trim()).map(item=>({x:Number(item.transform?.[4]||0),y:Number(item.transform?.[5]||0),text:clean(item.str)}));
-      const pageText=items.map(x=>x.text).join(" ").toUpperCase();
-      // TD Canada Trust statements place the date after the debit and credit columns.
-      if(pageText.includes("DESCRIPTION")&&pageText.includes("CHEQUE/DEBIT")&&pageText.includes("DEPOSIT/CREDIT")&&pageText.includes("BALANCE")){
-        const sorted=[...items].sort((a,b)=>b.y-a.y||a.x-b.x);
-        const groups=[];
-        for(const item of sorted){
-          let group=groups.find(g=>Math.abs(g.y-item.y)<=2.2);
-          if(!group){group={y:item.y,items:[]};groups.push(group);}
-          group.items.push(item);
-        }
-        for(const group of groups){
-          const line=group.items.sort((a,b)=>a.x-b.x);
-          const dateItem=line.find(x=>x.x>=390&&x.x<465&&/^(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s*\d{1,2}$/i.test(x.text));
-          if(!dateItem)continue;
-          const transactionDate=resolveTDDate(dateItem.text);
-          if(!transactionDate)continue;
-          const description=line.filter(x=>x.x>=55&&x.x<205).map(x=>x.text).join(" ").replace(/\s+/g," ").trim();
-          const debitItem=line.find(x=>x.x>=205&&x.x<305&&/\d[\d,]*\.\d{2}/.test(x.text));
-          const creditItem=line.find(x=>x.x>=305&&x.x<395&&/\d[\d,]*\.\d{2}/.test(x.text));
-          const debit=debitItem?Math.abs(amount(debitItem.text)):0;
-          const credit=creditItem?Math.abs(amount(creditItem.text)):0;
-          if((debit>0)===(credit>0))continue;
-          const signed=Math.round((credit-debit)*100)/100;
-          rows.push({transaction_date:transactionDate,description:description||"TD bank transaction",reference:null,debit_amount:debit,credit_amount:credit,amount:signed});
-        }
-        if(rows.length)break;
-      }
-    }
-    if(!rows.length){
-      for(let pageNo=1;pageNo<=pdf.numPages;pageNo++){
-        const page=await pdf.getPage(pageNo),content=await page.getTextContent(),groups=new Map();
-        for(const item of content.items){
-          if(!item.str?.trim())continue;
-          const y=Math.round(item.transform?.[5]||0);
-          if(!groups.has(y))groups.set(y,[]);
-          groups.get(y).push({x:item.transform?.[4]||0,text:item.str});
-        }
-        const lines=[...groups.entries()].sort((a,b)=>b[0]-a[0]).map(([,items])=>items.sort((a,b)=>a.x-b.x).map(x=>x.text).join(" ").replace(/\s+/g," ").trim());
-        for(const line of lines){
-          const dm=line.match(/^(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\s+(.+)$/);
-          if(!dm)continue;
-          const nums=[...dm[2].matchAll(/\(?-?\$?\d[\d,]*\.\d{2}\)?/g)];
-          if(!nums.length)continue;
-          const token=nums.length>1?nums[nums.length-2][0]:nums[0][0];
-          const signed=amount(token);
-          if(!signed)continue;
-          const description=dm[2].slice(0,dm[2].lastIndexOf(token)).replace(/\s+/g," ").trim()||"PDF statement transaction";
-          rows.push({transaction_date:dateValue(dm[1]),description,reference:null,debit_amount:signed<0?Math.abs(signed):0,credit_amount:signed>0?signed:0,amount:signed});
-        }
-      }
-    }
-    if(!rows.length)throw new Error("This PDF layout could not be read. Export the statement as CSV/Excel or contact support so we can add its bank-specific format.");
-    return rows;
+    if(!rows.length)throw new Error("No transaction rows could be read from this spreadsheet.");
+    const periodStart=periodMatch?dateValue(periodMatch[1]):rows.map(x=>x.transaction_date).sort()[0];
+    const periodEnd=periodMatch?dateValue(periodMatch[2]):rows.map(x=>x.transaction_date).sort().at(-1);
+    const openingBalance=getMoney(/opening\s+balance|beginning\s+balance|balance\s+forward/i);
+    const closingBalance=getMoney(/closing\s+balance|ending\s+balance/i);
+    if(!periodStart||!periodEnd||openingBalance===null||closingBalance===null)throw new Error("The spreadsheet must include statement start/end dates and labelled opening/closing balances. Export the complete statement rather than transactions only.");
+    const total=rows.reduce((sum,row)=>sum+row.amount,0);
+    if(Math.abs(openingBalance+total-closingBalance)>0.01)throw new Error("The extracted spreadsheet transactions do not balance to the closing balance. No statement was uploaded.");
+    return {metadata:{periodStart,periodEnd,openingBalance,closingBalance},rows};
   }
   throw new Error("Supported statement formats are PDF, CSV, XLS and XLSX.");
 }
@@ -147,10 +157,7 @@ async function parseFile(file, periodStart, periodEnd) {
 export default function BankStatementReconciliation({supabase,banks=[],bookTransactions=[],onRefresh}) {
   const [canReconcile,setCanReconcile]=useState(false);
   const [accountId,setAccountId]=useState("");
-  const [periodStart,setPeriodStart]=useState("");
-  const [periodEnd,setPeriodEnd]=useState("");
-  const [opening,setOpening]=useState("");
-  const [closing,setClosing]=useState("");
+  const [statementMeta,setStatementMeta]=useState(null);
   const [file,setFile]=useState(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
@@ -187,15 +194,16 @@ export default function BankStatementReconciliation({supabase,banks=[],bookTrans
   async function upload(){
     setError("");setMessage("");
     if(!canReconcile)return setError("You need banking reconciliation permission to upload statements.");
-    if(!accountId||!periodStart||!periodEnd||periodStart>periodEnd)return setError("Select a bank account and a valid statement period.");
-    if(!opening.trim()||!closing.trim()||!Number.isFinite(Number(opening))||!Number.isFinite(Number(closing)))return setError("Enter the statement opening and closing balances.");
+    if(!accountId)return setError("Select the bank account for this statement.");
     if(!file)return setError("Choose a bank statement file.");
     if(file.size>20*1024*1024)return setError("The statement file must be 20 MB or smaller.");
     setBusy(true);
     try{
-      const parsed=await parseFile(file,periodStart,periodEnd);
-      const inPeriod=parsed.filter(x=>x.transaction_date>=periodStart&&x.transaction_date<=periodEnd);
-      if(!inPeriod.length)throw new Error("No transactions were found inside the selected statement period.");
+      const parsed=await parseFile(file);
+      const {periodStart,periodEnd,openingBalance,closingBalance}=parsed.metadata;
+      setStatementMeta(parsed.metadata);
+      const inPeriod=parsed.rows.filter(x=>x.transaction_date>=periodStart&&x.transaction_date<=periodEnd);
+      if(!inPeriod.length)throw new Error("No transactions were found inside the statement period.");
       const digest=await crypto.subtle.digest("SHA-256",await file.arrayBuffer());
       const hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
       const id=crypto.randomUUID(),path=accountId+"/"+id+"/"+file.name.replace(/[^A-Za-z0-9._-]/g,"_");
@@ -206,7 +214,7 @@ export default function BankStatementReconciliation({supabase,banks=[],bookTrans
       const {data:userData}=await supabase.auth.getUser();
       const {data:statement,error:insertError}=await supabase.from("dv_accounting_bank_statements").insert({
         id,bank_account_id:accountId,period_start:periodStart,period_end:periodEnd,
-        opening_balance:Number(opening),closing_balance:Number(closing),file_path:path,
+        opening_balance:openingBalance,closing_balance:closingBalance,file_path:path,
         original_file_name:file.name,mime_type:mimeType,
         file_size:file.size,file_sha256:hash,status:"DRAFT",created_by:userData.user?.id||null
       }).select().single();
@@ -278,12 +286,9 @@ export default function BankStatementReconciliation({supabase,banks=[],bookTrans
     {!canReconcile&&<div className="notice"><AlertCircle/> You can view statement history, but need banking reconciliation permission to upload or finalize.</div>}
     <div className="formgrid">
       <label>Bank account<select value={accountId} onChange={e=>setAccountId(e.target.value)}><option value="">Select bank account</option>{banks.filter(x=>x.active!==false).map(x=><option key={x.id} value={x.id}>{x.name} · {String(x.account_type||"").replaceAll("_"," ")}</option>)}</select></label>
-      <label>Statement start<input type="date" value={periodStart} onChange={e=>setPeriodStart(e.target.value)}/></label>
-      <label>Statement end<input type="date" value={periodEnd} onChange={e=>setPeriodEnd(e.target.value)}/></label>
-      <label>Opening balance<MoneyField value={opening} onChange={setOpening}/></label>
-      <label>Closing balance<MoneyField value={closing} onChange={setClosing}/></label>
-      <label>Statement file<input type="file" accept=".pdf,.csv,.xls,.xlsx,application/pdf,text/csv" onChange={e=>setFile(e.target.files?.[0]||null)}/><small className="muted">PDF, CSV or Excel · maximum 20 MB. PDF transaction extraction is best-effort; review each line.</small></label>
+      <label>Statement file<input type="file" accept=".pdf,.csv,.xls,.xlsx,application/pdf,text/csv" onChange={e=>{setFile(e.target.files?.[0]||null);setStatementMeta(null);setMessage("");setError("");}}/><small className="muted">PDF, CSV or Excel · maximum 20 MB. Statement dates and balances are read from the uploaded file.</small></label>
     </div>
+    {statementMeta&&<div className="notice" style={{marginTop:12}}>Statement details detected: {statementMeta.periodStart} – {statementMeta.periodEnd} · Opening {money(statementMeta.openingBalance)} · Closing {money(statementMeta.closingBalance)}</div>}
     <div className="actions" style={{marginTop:12}}><button type="button" className="primary" disabled={busy||!canReconcile} onClick={upload}><FileUp size={16}/>{busy?"Processing…":"Upload & Read Statement"}</button>{file&&<span className="muted">{file.name} · {(file.size/1024/1024).toFixed(2)} MB</span>}</div>
     {error&&<div className="error" role="alert" style={{marginTop:12}}>{error}</div>}
     {message&&<div className="notice" style={{marginTop:12}}><CheckCircle2/> {message}</div>}
@@ -306,4 +311,3 @@ export default function BankStatementReconciliation({supabase,banks=[],bookTrans
     </div>}
   </section>;
 }
-function MoneyField({value,onChange}){return <input type="number" inputMode="decimal" min="0" step="0.01" value={value} onChange={e=>onChange(e.target.value)}/>;}
