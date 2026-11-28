@@ -10,7 +10,8 @@ const serviceMonth=(start,end)=>{if(!start)return "Not recorded";const d=new Dat
 const agentName=a=>[a?.first_name,a?.last_name].filter(Boolean).join(" ")||a?.name||a?.email||"Unmatched agent";
 export default function AgentYearEndExpenses(){
  const [rows,setRows]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState("");
- const [year,setYear]=useState(currentYear),[agent,setAgent]=useState(""),[category,setCategory]=useState(""),[basis,setBasis]=useState("all");\n const [dateEdits,setDateEdits]=useState({}),[savingDate,setSavingDate]=useState("");
+ const [year,setYear]=useState(currentYear),[agent,setAgent]=useState(""),[category,setCategory]=useState(""),[basis,setBasis]=useState("all");
+ const [dateEdits,setDateEdits]=useState({}),[savingDate,setSavingDate]=useState("");
  const load=async()=>{
   if(!supabase)return;setBusy(true);setError("");
   try{
