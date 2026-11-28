@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
+import pdfWorkerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 import { FileUp, RefreshCw, CheckCircle2, AlertCircle, Link2, FileText } from "lucide-react";
 
 const money = value => new Intl.NumberFormat("en-CA",{style:"currency",currency:"CAD"}).format(Number(value||0));
@@ -152,13 +154,15 @@ export default function BankStatementReconciliation({supabase,banks=[],bookTrans
       const digest=await crypto.subtle.digest("SHA-256",await file.arrayBuffer());
       const hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
       const id=crypto.randomUUID(),path=accountId+"/"+id+"/"+file.name.replace(/[^A-Za-z0-9._-]/g,"_");
-      const {error:storageError}=await supabase.storage.from("dv-bank-statements").upload(path,file,{upsert:false,contentType:file.type||"application/octet-stream"});
+      const ext=file.name.split(".").pop().toLowerCase();
+      const mimeType=file.type||(ext==="pdf"?"application/pdf":ext==="csv"?"text/csv":ext==="xls"?"application/vnd.ms-excel":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      const {error:storageError}=await supabase.storage.from("dv-bank-statements").upload(path,file,{upsert:false,contentType:mimeType});
       if(storageError)throw storageError;
       const {data:userData}=await supabase.auth.getUser();
       const {data:statement,error:insertError}=await supabase.from("dv_accounting_bank_statements").insert({
         id,bank_account_id:accountId,period_start:periodStart,period_end:periodEnd,
         opening_balance:Number(opening),closing_balance:Number(closing),file_path:path,
-        original_file_name:file.name,mime_type:file.type||"application/octet-stream",
+        original_file_name:file.name,mime_type:mimeType,
         file_size:file.size,file_sha256:hash,status:"DRAFT",created_by:userData.user?.id||null
       }).select().single();
       if(insertError)throw insertError;
@@ -233,7 +237,7 @@ export default function BankStatementReconciliation({supabase,banks=[],bookTrans
       <label>Statement end<input type="date" value={periodEnd} onChange={e=>setPeriodEnd(e.target.value)}/></label>
       <label>Opening balance<MoneyField value={opening} onChange={setOpening}/></label>
       <label>Closing balance<MoneyField value={closing} onChange={setClosing}/></label>
-      <label>Statement file<input type="file" accept=".pdf,.csv,.xls,.xlsx,application/pdf,text/csv" onChange={e=>setFile(e.target.files?.[0]||null)}/><small className="muted">PDF, CSV or Excel · maximum 20 MB</small></label>
+      <label>Statement file<input type="file" accept=".pdf,.csv,.xls,.xlsx,application/pdf,text/csv" onChange={e=>setFile(e.target.files?.[0]||null)}/><small className="muted">PDF, CSV or Excel · maximum 20 MB. PDF transaction extraction is best-effort; review each line.</small></label>
     </div>
     <div className="actions" style={{marginTop:12}}><button type="button" className="primary" disabled={busy||!canReconcile} onClick={upload}><FileUp size={16}/>{busy?"Processing…":"Upload & Read Statement"}</button>{file&&<span className="muted">{file.name} · {(file.size/1024/1024).toFixed(2)} MB</span>}</div>
     {error&&<div className="error" role="alert" style={{marginTop:12}}>{error}</div>}
