@@ -171,7 +171,6 @@ begin
     where l.statement_id = v_statement.id
       and (bt.id is null or bt.bank_account_id <> v_statement.bank_account_id
         or bt.reconciled = true
-        or bt.transaction_date <> l.transaction_date
         or abs(bt.amount - l.amount) > 0.01)
   ) then
     raise exception 'A matched book transaction is missing, already reconciled, or does not agree with its statement line.';
