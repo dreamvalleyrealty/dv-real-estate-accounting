@@ -244,6 +244,16 @@ begin
     ) and coalesce(t.gross_commission, 0) > 0 then
       raise exception 'No commission terms were available to allocate. Review the side commission terms before approval.';
     end if;
+
+    if not exists (
+      select 1
+      from public.dv_accounting_commission_allocations a
+      where a.transaction_id = t.id
+        and a.agent_id = v_primary_agent_id
+        and a.status = 'APPROVED'
+    ) then
+      raise exception 'The primary Deal Agent must receive a positive commission allocation on at least one represented side.';
+    end if;
   else
     -- Legacy transactions retain their existing single-agent side and commission amount.
     v_party_side := case
