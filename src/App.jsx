@@ -165,16 +165,13 @@ function PdfTool(){
 function getAgentTransactionCredits(links, commissionRows, info, tx) {
  const groupedLinks=new Map();for(const link of (links||[]).filter(x=>x?.agent_id)){const key=String(link.agent_id);const prior=groupedLinks.get(key)||{...link,commission_base:0,agent_payable:0,total_deductions:0};groupedLinks.set(key,{...prior,commission_base:Math.max(0,Number(prior.commission_base)||0)+Math.max(0,Number(link.commission_base)||0),agent_payable:Math.max(0,Number(prior.agent_payable)||0)+Math.max(0,Number(link.agent_payable)||0),total_deductions:Math.max(0,Number(prior.total_deductions)||0)+Math.max(0,Number(link.total_deductions)||0)})}const uniqueLinks=[...groupedLinks.values()];
  if(!uniqueLinks.length)return [];
- const commissionByAgent=new Map((commissionRows||[]).filter(x=>x?.agent_id).map(x=>[String(x.agent_id),x]));
+ const commissionByAgent=new Map((commissionRows||[]).filter(x=>x?.agent_id&&String(x.status||"").toUpperCase()!=="VOID").map(x=>[String(x.agent_id),x]));
  const weights=uniqueLinks.map(link=>Math.max(0,Number(link.commission_base)||0));
  const weightTotal=weights.reduce((sum,value)=>sum+value,0);
  const shares=uniqueLinks.map((link,index)=>weightTotal>0?weights[index]/weightTotal:1/uniqueLinks.length);
  const hasSavedAllocations=uniqueLinks.some(link=>Math.max(0,Number(link.agent_payable)||0)+Math.max(0,Number(link.total_deductions)||0)>0.005);
- const hasIndividualCommissionRows=uniqueLinks.every(link=>{
-  const row=commissionByAgent.get(String(link.agent_id));
-  return row&&Number(row.agent_share??row.gross_commission??0)>0;
- });
- const commissionTotal=(commissionRows||[]).reduce((sum,row)=>sum+Math.max(0,Number(row.agent_share)||0),0);
+ const hasIndividualCommissionRows=uniqueLinks.every(link=>commissionByAgent.has(String(link.agent_id)));
+ const commissionTotal=(commissionRows||[]).filter(row=>String(row.status||"").toUpperCase()!=="VOID").reduce((sum,row)=>sum+Math.max(0,Number(row.agent_share)||0),0);
  const totalAgentGross=commissionTotal>0?commissionTotal:(Math.max(0,Number(info?.agent_gross)||0)||Math.max(0,Number(tx?.agent_commission)||0));
  return uniqueLinks.map((link,index)=>{
   const savedGross=Math.max(0,Number(link.agent_payable)||0)+Math.max(0,Number(link.total_deductions)||0);
