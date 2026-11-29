@@ -21,6 +21,8 @@ create table if not exists public.dv_accounting_transaction_representatives (
   agent_id uuid not null references public.dv_accounting_agents(id),
   party_side text not null check (party_side in ('BUYER', 'SELLER', 'TENANT', 'LANDLORD')),
   is_primary boolean not null default false,
+  allocation_percent numeric(7,4) null
+    check (allocation_percent is null or (allocation_percent >= 0 and allocation_percent <= 100)),
   submission_id uuid null references public.dv_accounting_agent_trade_submissions(id) on delete set null,
   notes text null,
   created_at timestamptz not null default now(),
@@ -41,6 +43,8 @@ create table if not exists public.dv_accounting_commission_allocations (
   represented_side text not null check (represented_side in ('BUYER', 'SELLER', 'TENANT', 'LANDLORD')),
   allocation_number integer not null default 1 check (allocation_number > 0),
   commission_term_id uuid null references public.dv_accounting_transaction_commissions(id) on delete set null,
+  allocation_percent numeric(7,4) null
+    check (allocation_percent is null or (allocation_percent >= 0 and allocation_percent <= 100)),
   gross_commission numeric(14,2) not null default 0 check (gross_commission >= 0),
   brokerage_share numeric(14,2) not null default 0,
   agent_share numeric(14,2) not null default 0,
