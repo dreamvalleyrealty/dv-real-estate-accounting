@@ -12,14 +12,14 @@ BEGIN
     INTO v_definition;
 
   v_old := 'ch.cheque_id,ch.agent_share,ch.brokerage_hst_amount,dep.bank_account_id';
-  v_new := 'ch.cheque_id,ch.agent_share,ch.brokerage_hst_amount,ch.adjustments,dep.bank_account_id';
+  v_new := 'ch.cheque_id,ch.agent_share,ch.brokerage_hst_amount,ch.adjustments,ch.notes,dep.bank_account_id';
   IF position(v_new IN v_definition)=0 THEN
     IF position(v_old IN v_definition)=0 THEN RAISE EXCEPTION 'Missing issued cheque projection.'; END IF;
     v_definition := replace(v_definition,v_old,v_new);
   END IF;
 
   v_old := 'select x.id cheque_id,x.agent_share,x.brokerage_hst_amount from public.dv_accounting_commission_cheques x';
-  v_new := 'select x.id cheque_id,x.agent_share,x.brokerage_hst_amount,x.adjustments from public.dv_accounting_commission_cheques x';
+  v_new := 'select x.id cheque_id,x.agent_share,x.brokerage_hst_amount,x.adjustments,x.notes from public.dv_accounting_commission_cheques x';
   IF position(v_new IN v_definition)=0 THEN
     IF position(v_old IN v_definition)=0 THEN RAISE EXCEPTION 'Missing issued cheque lateral query.'; END IF;
     v_definition := replace(v_definition,v_old,v_new);
@@ -27,7 +27,7 @@ BEGIN
 
   IF position('v_invoice_recovery:=' IN v_definition)=0 THEN
     v_old := 'v_item_amount:=round(v_brokerage_amount+v_brokerage_hst+v_admin_fee+v_expense_recovery+v_expense_recovery_hst,2);';
-    v_new := 'v_invoice_recovery:=round(greatest(-coalesce(v_commission.adjustments,0),0),2);' || chr(10) ||
+    v_new := 'v_invoice_recovery:=round(case when coalesce(v_commission.notes,'') ilike '%invoice%' then greatest(-coalesce(v_commission.adjustments,0),0) else 0 end,2);' || chr(10) ||
       '  v_item_amount:=round(v_brokerage_amount+v_brokerage_hst+v_admin_fee+v_expense_recovery+v_expense_recovery_hst+v_invoice_recovery,2);';
     IF position(v_old IN v_definition)=0 THEN RAISE EXCEPTION 'Missing brokerage total calculation.'; END IF;
     v_definition := replace(v_definition,v_old,v_new);
