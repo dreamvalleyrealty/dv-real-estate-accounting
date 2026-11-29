@@ -124,6 +124,9 @@ BEGIN
   IF upper(coalesce(c.status,'')) = 'PAID' THEN
     RAISE EXCEPTION 'Commission has already been paid';
   END IF;
+  IF upper(coalesce(c.status,'')) IN ('RETURNED', 'VOID') THEN
+    RAISE EXCEPTION 'A returned or void commission cannot be paid. Send the corrected commission back to payroll first.';
+  END IF;
 
   SELECT * INTO t
   FROM public.dv_accounting_transactions
