@@ -567,7 +567,7 @@ begin
       from public.dv_accounting_commissions c
       where c.transaction_id = t.id
         and c.agent_id = v_agent.agent_id
-        and upper(coalesce(c.status, '')) <> 'PAID'
+        and upper(coalesce(c.status, '')) not in ('PAID', 'VOID')
       order by c.created_at, c.id
       limit 1
       for update;
@@ -594,7 +594,7 @@ begin
       where transaction_id = t.id
         and agent_id = v_agent.agent_id
         and id <> v_existing_commission_id
-        and upper(coalesce(status, '')) not in ('PAID', 'RETURNED');
+        and upper(coalesce(status, '')) not in ('PAID', 'RETURNED', 'VOID');
 
       if v_agent.agent_id = v_primary_agent_id then
         v_commission_id := v_existing_commission_id;
