@@ -275,6 +275,12 @@ BEGIN
   SET status = 'PAID', paid_date = p_cheque_date
   WHERE id = c.id;
 
+  UPDATE public.dv_accounting_commission_allocations
+  SET status = 'POSTED'
+  WHERE transaction_id = c.transaction_id
+    AND agent_id = c.agent_id
+    AND status = 'APPROVED';
+
   RETURN jsonb_build_object(
     'cheque_id', cheque_id,
     'commission_id', c.id,
