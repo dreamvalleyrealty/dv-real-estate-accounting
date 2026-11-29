@@ -1,7 +1,7 @@
 {
   "name": "dv-real-estate-accounting",
   "private": true,
-  "version": "91.06",
+  "version": "91.07",
   "type": "module",
   "scripts": {
     "dev": "vite",
