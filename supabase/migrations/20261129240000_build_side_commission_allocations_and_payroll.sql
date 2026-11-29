@@ -624,7 +624,7 @@ begin
       end if;
 
       update public.dv_accounting_commissions
-      set status = 'RETURNED'
+      set status = 'VOID'
       where transaction_id = t.id
         and agent_id = v_agent.agent_id
         and id <> v_existing_commission_id
@@ -636,9 +636,9 @@ begin
     end loop;
 
     update public.dv_accounting_commissions c
-    set status = 'RETURNED'
+    set status = 'VOID'
     where c.transaction_id = t.id
-      and upper(coalesce(c.status, '')) not in ('PAID', 'RETURNED')
+      and upper(coalesce(c.status, '')) not in ('PAID', 'RETURNED', 'VOID')
       and not exists (
         select 1
         from public.dv_accounting_commission_allocations a
