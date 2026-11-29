@@ -2302,8 +2302,8 @@ function Agents({user,mode="agents",permissions={},setActive,role}){
    await comm.load();
    await t.load();
    if(comm.rows.some(row=>row.id===c.id&&String(row.status||"").toUpperCase()!=="RETURNED")){comm.setRows(rows=>rows.filter(row=>row.id!==c.id));}
-   setFixTrade(txr);
-   alert("Commission returned to transaction "+(txr.transaction_number||"")+" for review. It has been removed from Commission Payroll.");
+   setFixTrade({...txr,commission_payroll_status:"RETURNED"});
+   alert("All unpaid agent commissions for transaction "+(txr.transaction_number||"")+" were returned together for review. They have been removed from Commission Payroll.");
   }catch(error){alert("Could not return the commission: "+String(error?.message||error))}
   finally{setSendingBack(false)}
  }
