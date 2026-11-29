@@ -263,7 +263,7 @@ begin
       v_commission := case
         when v_basis = 'AMOUNT' then coalesce(
           nullif(v_source_payload->>'listing_commission_amount', '')::numeric,
-          case when v_source_side in ('SELLER', 'LANDLORD', 'LISTING')
+          case when s.representation_group_id is null and v_source_side in ('SELLER', 'LANDLORD', 'LISTING')
             then nullif(v_source_payload->>'gross_commission', '')::numeric end,
           0
         )
@@ -271,7 +271,7 @@ begin
           then round((v_source_payload->>'sale_price')::numeric * v_percent / 100, 2)
         else coalesce(
           nullif(v_source_payload->>'listing_commission_amount', '')::numeric,
-          case when v_source_side in ('SELLER', 'LANDLORD', 'LISTING')
+          case when s.representation_group_id is null and v_source_side in ('SELLER', 'LANDLORD', 'LISTING')
             then nullif(v_source_payload->>'gross_commission', '')::numeric end,
           0
         )
@@ -281,7 +281,7 @@ begin
       v_commission := case
         when v_basis = 'AMOUNT' then coalesce(
           nullif(v_source_payload->>'coop_commission_amount', '')::numeric,
-          case when v_source_side in ('BUYER', 'TENANT')
+          case when s.representation_group_id is null and v_source_side in ('BUYER', 'TENANT')
             then nullif(v_source_payload->>'gross_commission', '')::numeric end,
           0
         )
@@ -289,7 +289,7 @@ begin
           then round((v_source_payload->>'sale_price')::numeric * v_percent / 100, 2)
         else coalesce(
           nullif(v_source_payload->>'coop_commission_amount', '')::numeric,
-          case when v_source_side in ('BUYER', 'TENANT')
+          case when s.representation_group_id is null and v_source_side in ('BUYER', 'TENANT')
             then nullif(v_source_payload->>'gross_commission', '')::numeric end,
           0
         )
