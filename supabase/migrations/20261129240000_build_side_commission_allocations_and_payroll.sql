@@ -504,6 +504,7 @@ declare
   agent_amt numeric(14,2);
   gross_amt numeric(14,2);
   v_payroll_status text;
+  v_returned_count integer := 0;
   v_has_allocations boolean := false;
 begin
   select * into t
@@ -663,13 +664,15 @@ begin
   end if;
 
   select count(*) filter (where upper(coalesce(c.status, '')) = 'PAID'),
-         count(*) filter (where upper(coalesce(c.status, '')) not in ('PAID', 'RETURNED', 'VOID'))
-  into agent_amt, gross_amt
+         count(*) filter (where upper(coalesce(c.status, '')) not in ('PAID', 'VOID')),
+         count(*) filter (where upper(coalesce(c.status, '')) = 'RETURNED')
+  into agent_amt, gross_amt, v_returned_count
   from public.dv_accounting_commissions c
   where c.transaction_id = t.id;
 
   v_payroll_status := case
     when agent_amt > 0 and gross_amt = 0 then 'PAID'
+    when v_returned_count > 0 then 'RETURNED'
     else 'NOT_READY'
   end;
 
