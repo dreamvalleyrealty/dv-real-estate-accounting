@@ -190,6 +190,39 @@ begin
       select agent_id, count(distinct party_side) > 1 as represents_both_sides
       from raw_allocations
       group by agent_id
+    ),
+    allocation_groups as (
+      select
+        raw.agent_id,
+        case
+          when t.same_agent_commission_mode = 'SINGLE_ALLOCATION'
+           and presence.represents_both_sides then 'BOTH'
+          else min(raw.party_side)
+        end as represented_side,
+        case
+          when t.same_agent_commission_mode = 'SINGLE_ALLOCATION'
+           and presence.represents_both_sides then null
+          else (array_agg(raw.commission_term_id order by raw.commission_term_id))[1]
+        end as commission_term_id,
+        case
+          when t.same_agent_commission_mode = 'SINGLE_ALLOCATION'
+           and presence.represents_both_sides then null
+          else max(raw.allocation_percent)
+        end as allocation_percent,
+        round(sum(raw.allocated_gross), 2) as gross_commission,
+        jsonb_build_object(
+          'side_allocations',
+          jsonb_agg(jsonb_build_object(
+            'represented_side', raw.party_side,
+            'commission_side', raw.commission_side,
+            'commission_term_id', raw.commission_term_id,
+            'allocation_percent', raw.allocation_percent,
+            'gross_commission', raw.allocated_gross
+          ) order by raw.party_side)
+        ) as calculation_snapshot
+      from raw_allocations raw
+      join agent_side_presence presence on presence.agent_id = raw.agent_id
+      group by raw.agent_id, presence.represents_both_sides
     )
     insert into public.dv_accounting_commission_allocations (
       transaction_id, agent_id, represented_side, allocation_number,
@@ -199,43 +232,26 @@ begin
     )
     select
       t.id,
-      raw.agent_id,
-      case
-        when t.same_agent_commission_mode = 'SINGLE_ALLOCATION'
-         and presence.represents_both_sides then 'BOTH'
-        else min(raw.party_side)
-      end,
-      1,
-      case
-        when t.same_agent_commission_mode = 'SINGLE_ALLOCATION'
-         and presence.represents_both_sides then null
-        else (array_agg(raw.commission_term_id order by raw.commission_term_id))[1]
-      end,
-      case
-        when t.same_agent_commission_mode = 'SINGLE_ALLOCATION'
-         and presence.represents_both_sides then null
-        else max(raw.allocation_percent)
-      end,
-      round(sum(raw.allocated_gross), 2),
+      grouped.agent_id,
+      grouped.represented_side,
+      coalesce((
+        select max(previous.allocation_number) + 1
+        from public.dv_accounting_commission_allocations previous
+        where previous.transaction_id = t.id
+          and previous.agent_id = grouped.agent_id
+          and previous.represented_side = grouped.represented_side
+      ), 1),
+      grouped.commission_term_id,
+      grouped.allocation_percent,
+      grouped.gross_commission,
       0,
       0,
       0,
       'APPROVED',
-      jsonb_build_object(
-        'side_allocations',
-        jsonb_agg(jsonb_build_object(
-          'represented_side', raw.party_side,
-          'commission_side', raw.commission_side,
-          'commission_term_id', raw.commission_term_id,
-          'allocation_percent', raw.allocation_percent,
-          'gross_commission', raw.allocated_gross
-        ) order by raw.party_side)
-      ),
+      grouped.calculation_snapshot,
       now(),
       auth.uid()
-    from raw_allocations raw
-    join agent_side_presence presence on presence.agent_id = raw.agent_id
-    group by raw.agent_id, presence.represents_both_sides;
+    from allocation_groups grouped;
 
     if not exists (
       select 1
@@ -286,7 +302,7 @@ begin
         t.id,
         t.agent_id,
         v_party_side,
-        1,
+        coalesce((select max(previous.allocation_number) + 1 from public.dv_accounting_commission_allocations previous where previous.transaction_id = t.id and previous.agent_id = t.agent_id and previous.represented_side = v_party_side), 1),
         tc.id,
         100,
         round(tc.amount, 2),
@@ -310,7 +326,7 @@ begin
           allocation_percent, gross_commission, status, calculation_snapshot,
           approved_at, approved_by
         ) values (
-          t.id, t.agent_id, v_party_side, 1, 100,
+          t.id, t.agent_id, v_party_side, coalesce((select max(previous.allocation_number) + 1 from public.dv_accounting_commission_allocations previous where previous.transaction_id = t.id and previous.agent_id = t.agent_id and previous.represented_side = v_party_side), 1), 100,
           v_legacy_gross, 'APPROVED',
           jsonb_build_object('legacy_single_agent', true, 'source', 'transaction commission total'),
           now(), auth.uid()
