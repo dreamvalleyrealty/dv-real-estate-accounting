@@ -163,7 +163,7 @@ function PdfTool(){
 }
 
 function getAgentTransactionCredits(links, commissionRows, info, tx) {
- const uniqueLinks=[...new Map((links||[]).filter(x=>x?.agent_id).map(x=>[String(x.agent_id),x])).values()];
+ const groupedLinks=new Map();for(const link of (links||[]).filter(x=>x?.agent_id)){const key=String(link.agent_id);const prior=groupedLinks.get(key)||{...link,commission_base:0,agent_payable:0,total_deductions:0};groupedLinks.set(key,{...prior,commission_base:Math.max(0,Number(prior.commission_base)||0)+Math.max(0,Number(link.commission_base)||0),agent_payable:Math.max(0,Number(prior.agent_payable)||0)+Math.max(0,Number(link.agent_payable)||0),total_deductions:Math.max(0,Number(prior.total_deductions)||0)+Math.max(0,Number(link.total_deductions)||0)})}const uniqueLinks=[...groupedLinks.values()];
  if(!uniqueLinks.length)return [];
  const commissionByAgent=new Map((commissionRows||[]).filter(x=>x?.agent_id).map(x=>[String(x.agent_id),x]));
  const weights=uniqueLinks.map(link=>Math.max(0,Number(link.commission_base)||0));
