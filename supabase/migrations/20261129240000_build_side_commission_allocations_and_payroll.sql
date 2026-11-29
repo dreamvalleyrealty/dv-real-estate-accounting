@@ -77,7 +77,7 @@ begin
       and a.status = 'APPROVED'
   ) then
     if upper(coalesce(t.commission_payroll_status, '')) = 'RETURNED'
-       or (upper(coalesce(t.status, '')) = 'FINALIZED'
+       or (upper(coalesce(t.status, '')) in ('FINALIZED', 'CLOSED')
            and upper(coalesce(t.commission_payroll_status, '')) = 'NOT_READY') then
       update public.dv_accounting_commission_allocations
       set status = 'VOID'
