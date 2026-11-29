@@ -35,7 +35,7 @@ begin
   into v_total_gross
   from public.dv_accounting_commissions x
   where x.transaction_id = t.id
-    and upper(coalesce(x.status, '')) not in ('RETURNED', 'VOID');
+    and upper(coalesce(x.status, '')) <> 'VOID';
 
   if v_total_gross <= 0 then
     return round(coalesce(t.hst_amount, 0), 2);
@@ -54,7 +54,7 @@ begin
   into v_open_commission_count
   from public.dv_accounting_commissions x
   where x.transaction_id = t.id
-    and upper(coalesce(x.status, '')) not in ('PAID', 'RETURNED', 'VOID')
+    and upper(coalesce(x.status, '')) not in ('PAID', 'VOID')
     and not exists (
       select 1
       from public.dv_accounting_commission_cheques ch
