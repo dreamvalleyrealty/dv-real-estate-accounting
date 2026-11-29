@@ -38,14 +38,14 @@ begin
   end if;
 
   v_definition := substr(v_definition,1,v_start-1)
-    || '  -- Transfer exactly the remaining posted Commission Trust liability. Do not reconstruct it from cheque fields or charges.\n'
-    || '  v_brokerage_amount:=0;\n'
-    || '  v_brokerage_hst:=0;\n'
-    || '  v_admin_fee:=0;\n'
-    || '  v_expense_recovery:=0;\n'
-    || '  v_expense_recovery_hst:=0;\n'
-    || '  v_invoice_recovery:=0;\n'
-    || '  v_item_amount:=round(coalesce(v_remaining_balance,0),2);\n'
+    || '  -- Transfer exactly the remaining posted Commission Trust liability. Do not reconstruct it from cheque fields or charges.' || chr(10)
+    || '  v_brokerage_amount:=0;' || chr(10)
+    || '  v_brokerage_hst:=0;' || chr(10)
+    || '  v_admin_fee:=0;' || chr(10)
+    || '  v_expense_recovery:=0;' || chr(10)
+    || '  v_expense_recovery_hst:=0;' || chr(10)
+    || '  v_invoice_recovery:=0;' || chr(10)
+    || '  v_item_amount:=round(coalesce(v_remaining_balance,0),2);' || chr(10)
     || substr(v_definition,v_end);
 
   if position(v_insert_old in v_definition)=0
