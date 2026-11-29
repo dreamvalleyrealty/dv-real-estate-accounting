@@ -1,4 +1,5 @@
 -- Multi-representation commission allocation foundation.
+-- BOTH is used only when one agent's two side allocations are combined into a single allocation record.
 -- Additive only. Existing transaction, commission and payroll records remain unchanged.
 begin;
 
@@ -40,7 +41,7 @@ create table if not exists public.dv_accounting_commission_allocations (
   id uuid primary key default gen_random_uuid(),
   transaction_id uuid not null references public.dv_accounting_transactions(id) on delete restrict,
   agent_id uuid not null references public.dv_accounting_agents(id),
-  represented_side text not null check (represented_side in ('BUYER', 'SELLER', 'TENANT', 'LANDLORD')),
+  represented_side text not null check (represented_side in ('BUYER', 'SELLER', 'TENANT', 'LANDLORD', 'BOTH')),
   allocation_number integer not null default 1 check (allocation_number > 0),
   commission_term_id uuid null references public.dv_accounting_transaction_commissions(id) on delete set null,
   allocation_percent numeric(7,4) null
