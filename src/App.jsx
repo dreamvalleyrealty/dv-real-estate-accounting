@@ -1687,9 +1687,9 @@ function BrokerageBulkPayment({canIssue=false,onIssued}) {
   setLoading(true);setError("");
   try{
    const [{data:commissions,error:ce},{data:transactions,error:te},{data:cheques,error:che},{data:items,error:ie},{data:batches,error:bae},{data:bankAccounts,error:be},{data:agentRows,error:ae}]=await Promise.all([
-    supabase.from("dv_accounting_commissions").select("id,transaction_id,agent_id,gross_commission,brokerage_share,agent_share,status").eq("status","PAID"),
+    supabase.from("dv_accounting_commissions").select("id,transaction_id,agent_id,gross_commission,brokerage_share,agent_share,status").eq("status","PAID").limit(5000),
     supabase.from("dv_accounting_transactions").select("id,company_id,transaction_number,property_address,status").limit(5000),
-    supabase.from("dv_accounting_commission_cheques").select("id,commission_id,status,issued_at,created_at").eq("status","ISSUED").order("issued_at",{ascending:false}),
+    supabase.from("dv_accounting_commission_cheques").select("id,commission_id,status,issued_at,created_at").eq("status","ISSUED").order("issued_at",{ascending:false}).limit(5000),
     supabase.from("dv_accounting_brokerage_payment_items").select("commission_id,batch_id"),
     supabase.from("dv_accounting_brokerage_payment_batches").select("id,status"),
     supabase.from("dv_accounting_bank_accounts").select("id,company_id,name,account_type,active").eq("active",true),
@@ -1703,12 +1703,17 @@ function BrokerageBulkPayment({canIssue=false,onIssued}) {
    for(const ch of cheques||[])if(!chequeMap.has(ch.commission_id))chequeMap.set(ch.commission_id,ch);
    const txIds=[...new Set((commissions||[]).map(x=>x.transaction_id).filter(Boolean))];
    let liabilityRows=[];
-   if(txIds.length){
-    const {data:trustEntries,error:le}=await supabase.from("dv_accounting_trust_transactions")
-     .select("transaction_id,trust_account_type,direction,amount,status")
-     .eq("trust_account_type","COMMISSION_TRUST").eq("status","POSTED").in("transaction_id",txIds);
-    if(le)throw le;
-    liabilityRows=trustEntries||[];
+   for(let i=0;i<txIds.length;i+=100){
+    const transactionIds=txIds.slice(i,i+100);
+    for(let offset=0;;offset+=1000){
+     const {data:trustEntries,error:le}=await supabase.from("dv_accounting_trust_transactions")
+      .select("transaction_id,trust_account_type,direction,amount,status")
+      .eq("trust_account_type","COMMISSION_TRUST").eq("status","POSTED")
+      .in("transaction_id",transactionIds).range(offset,offset+999);
+     if(le)throw le;
+     const page=trustEntries||[];liabilityRows.push(...page);
+     if(page.length<1000)break;
+    }
    }
    const remainingByTransaction=new Map();
    liabilityRows.forEach(x=>{
