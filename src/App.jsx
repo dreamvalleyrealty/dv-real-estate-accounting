@@ -1678,7 +1678,7 @@ function PaidCommissionCorrections({commissions=[],transactions=[],agents=[],can
 
 
 function BrokerageBulkPayment({canIssue=false,onIssued}) {
- const [open,setOpen]=useState(false),[loading,setLoading]=useState(false),[saving,setSaving]=useState(false),[error,setError]=useState("");
+ const [open,setOpen]=useState(true),[loading,setLoading]=useState(false),[saving,setSaving]=useState(false),[error,setError]=useState("");
  const [rows,setRows]=useState([]),[operatingAccounts,setOperatingAccounts]=useState([]);
  const [selected,setSelected]=useState([]),[paymentReference,setPaymentReference]=useState(""),[paymentDate,setPaymentDate]=useState(today());
  const [operatingAccountId,setOperatingAccountId]=useState(""),[lastBatch,setLastBatch]=useState(null);
@@ -1783,7 +1783,7 @@ function BrokerageBulkPayment({canIssue=false,onIssued}) {
  };
  if(!canIssue)return null;
  return <section className="panel tablewrap" style={{marginTop:14}}>
-  <div className="paneltitle"><div><h2>Pay Brokerage — Multiple Trades</h2><p className="panelhint">Transfer each trade’s actual remaining Commission Trust balance, after agent payments and any previous brokerage transfers, into General Operating.</p></div><div className="actions"><button type="button" className="secondary" onClick={()=>setOpen(x=>!x)}>{open?"Hide":"Open Bulk Payment"}</button></div></div>
+  <div className="paneltitle"><div><h2>Brokerage Transfer to Operating</h2><p className="panelhint">Eligible trades load automatically. Select the trade(s), confirm the destination account, date and bank reference, then post the transfer.</p></div><div className="actions"><button type="button" className="secondary" onClick={()=>setOpen(x=>!x)}>{open?"Hide":"Open Bulk Payment"}</button></div></div>
   {lastBatch&&<div className="notice" style={{marginBottom:12}}>Last payment posted: {lastBatch.trade_count} trades · {money(lastBatch.total_amount)} · Reference {lastBatch.payment_reference} <button type="button" className="textbutton" onClick={printReceipt}>Print statement</button></div>}
   {open&&<>
    <div className="actions" style={{justifyContent:"space-between",marginBottom:10}}><span className="muted">{rows.length} unpaid brokerage trade(s) available</span><button type="button" className="secondary" onClick={load} disabled={loading||saving}>Refresh list</button></div>
