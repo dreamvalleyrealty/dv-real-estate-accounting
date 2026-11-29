@@ -308,6 +308,8 @@ begin
     if v_existing_commission_id is not null then
       update public.dv_accounting_transaction_commissions
       set commission_method = v_basis,
+          direction = 'RECEIVABLE',
+          settlement_direction = 'RECEIVABLE',
           commission_percent = case when v_basis = 'PERCENT' then v_percent else null end,
           commission_amount = round(coalesce(v_commission, 0), 2),
           gross_commission = round(coalesce(v_commission, 0), 2),
@@ -320,13 +322,13 @@ begin
     elsif coalesce(v_commission, 0) > 0 or coalesce(v_percent, 0) > 0 then
       insert into public.dv_accounting_transaction_commissions(
         transaction_id, side, commission_method, commission_percent, commission_amount,
-        gross_commission, direction, calculation_type, rate, amount, notes
+        gross_commission, direction, settlement_direction, calculation_type, rate, amount, notes
       ) values (
         v_tx_id, v_side, v_basis,
         case when v_basis = 'PERCENT' then v_percent else null end,
         round(coalesce(v_commission, 0), 2),
         round(coalesce(v_commission, 0), 2),
-        'RECEIVABLE', v_basis,
+        'RECEIVABLE', 'RECEIVABLE', v_basis,
         case when v_basis = 'PERCENT' then coalesce(v_percent, 0) else 0 end,
         round(coalesce(v_commission, 0), 2),
         nullif(v_source_payload->>'notes', '')
