@@ -28,7 +28,7 @@ begin
   end if;
 
   v_start := strpos(v_definition, '  v_brokerage_hst:=');
-  v_end := strpos(v_definition, '  select coalesce(sum(case when l.direction=', v_start);
+  v_end := v_start + strpos(substr(v_definition, v_start), '  select coalesce(sum(case when l.direction=') - 1;
   if v_start=0 or v_end=0 then
     raise exception 'The brokerage payment function has changed; refusing to apply an unsafe replacement.';
   end if;
