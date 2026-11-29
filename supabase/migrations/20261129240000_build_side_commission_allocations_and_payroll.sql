@@ -37,6 +37,7 @@ declare
   v_total_hst numeric(14,2) := 0;
   v_total_agent_payable numeric(14,2) := 0;
   v_as_of date;
+  v_legacy_gross numeric(14,2) := 0;
 begin
   if auth.uid() is null or not public.dv_accounting_is_trade_admin() then
     raise exception 'Only a signed-in trade administrator can prepare commission allocations';
@@ -245,17 +246,26 @@ begin
     end if;
   else
     -- Legacy transactions retain their existing single-agent side and commission amount.
-    if coalesce(t.gross_commission, 0) > 0 then
+    v_party_side := case
+      when t.transaction_type = 'LEASE' and upper(coalesce(t.side, '')) in ('SELLER', 'LANDLORD', 'LISTING') then 'LANDLORD'
+      when t.transaction_type = 'LEASE' then 'TENANT'
+      when upper(coalesce(t.side, '')) in ('SELLER', 'LANDLORD', 'LISTING') then 'SELLER'
+      else 'BUYER'
+    end;
+
+    select round(coalesce(sum(tc.amount), 0), 2)
+    into v_legacy_gross
+    from public.dv_accounting_transaction_commissions tc
+    where tc.transaction_id = t.id
+      and tc.side = case when v_party_side in ('SELLER', 'LANDLORD') then 'LISTING' else 'BUYER' end
+      and upper(coalesce(tc.settlement_direction, tc.direction, 'RECEIVABLE')) = 'RECEIVABLE';
+
+    v_legacy_gross := coalesce(nullif(v_legacy_gross, 0), round(coalesce(t.gross_commission, 0), 2));
+
+    if v_legacy_gross > 0 then
       if t.agent_id is null then
         raise exception 'Assign a deal agent before approving this commission.';
       end if;
-
-      v_party_side := case
-        when t.transaction_type = 'LEASE' and upper(coalesce(t.side, '')) in ('SELLER', 'LANDLORD', 'LISTING') then 'LANDLORD'
-        when t.transaction_type = 'LEASE' then 'TENANT'
-        when upper(coalesce(t.side, '')) in ('SELLER', 'LANDLORD', 'LISTING') then 'SELLER'
-        else 'BUYER'
-      end;
 
       insert into public.dv_accounting_commission_allocations (
         transaction_id, agent_id, represented_side, allocation_number,
@@ -269,7 +279,7 @@ begin
         1,
         tc.id,
         100,
-        coalesce(tc.amount, t.gross_commission),
+        round(tc.amount, 2),
         'APPROVED',
         jsonb_build_object('legacy_single_agent', true, 'commission_term_id', tc.id),
         now(),
@@ -291,8 +301,8 @@ begin
           approved_at, approved_by
         ) values (
           t.id, t.agent_id, v_party_side, 1, 100,
-          round(t.gross_commission, 2), 'APPROVED',
-          jsonb_build_object('legacy_single_agent', true, 'source', 'transactions.gross_commission'),
+          v_legacy_gross, 'APPROVED',
+          jsonb_build_object('legacy_single_agent', true, 'source', 'transaction commission total'),
           now(), auth.uid()
         );
       end if;
