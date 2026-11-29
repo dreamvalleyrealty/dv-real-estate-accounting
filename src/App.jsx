@@ -1704,16 +1704,17 @@ function BrokerageBulkPayment({canIssue=false,onIssued}) {
    const txIds=[...new Set((commissions||[]).map(x=>x.transaction_id).filter(Boolean))];
    let liabilityRows=[];
    if(txIds.length){
-    const {data:liabilities,error:le}=await supabase.from("dv_accounting_trust_liabilities")
-     .select("transaction_id,trust_account_type,direction,amount")
-     .eq("trust_account_type","COMMISSION_TRUST").in("transaction_id",txIds);
+    const {data:trustEntries,error:le}=await supabase.from("dv_accounting_trust_transactions")
+     .select("transaction_id,trust_account_type,direction,amount,status")
+     .eq("trust_account_type","COMMISSION_TRUST").eq("status","POSTED").in("transaction_id",txIds);
     if(le)throw le;
-    liabilityRows=liabilities||[];
+    liabilityRows=trustEntries||[];
    }
    const remainingByTransaction=new Map();
    liabilityRows.forEach(x=>{
     const id=String(x.transaction_id||"");if(!id)return;
-    const delta=String(x.direction||"").toUpperCase()==="RECEIVABLE"?Number(x.amount||0):-Number(x.amount||0);
+    const direction=String(x.direction||"").toUpperCase();
+    const delta=direction==="DEPOSIT"?Number(x.amount||0):direction==="DISBURSEMENT"?-Number(x.amount||0):0;
     remainingByTransaction.set(id,Math.round(((remainingByTransaction.get(id)||0)+delta)*100)/100);
    });
    const list=(commissions||[]).filter(c=>!paidIds.has(String(c.id))&&chequeMap.has(c.id)).map(c=>{
