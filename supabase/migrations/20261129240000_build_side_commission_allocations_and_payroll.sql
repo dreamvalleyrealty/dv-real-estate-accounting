@@ -732,4 +732,143 @@ begin
 end;
 $function$;
 
+
+create or replace function public.dv_accounting_sync_commission_records_from_allocations(p_transaction_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path to ''
+as $function$
+declare
+  t public.dv_accounting_transactions%rowtype;
+  v_agent record;
+  v_existing_commission_id uuid;
+  v_primary_agent_id uuid;
+  v_primary_commission_id uuid;
+  v_updated_count integer := 0;
+begin
+  if auth.uid() is null or not public.dv_accounting_is_trade_admin() then
+    raise exception 'Only a signed-in trade administrator can synchronize returned commission allocations';
+  end if;
+
+  select * into t
+  from public.dv_accounting_transactions
+  where id = p_transaction_id
+  for update;
+  if not found then
+    raise exception 'Transaction not found';
+  end if;
+
+  if exists (
+    select 1 from public.dv_accounting_commissions c
+    where c.transaction_id = t.id
+      and upper(coalesce(c.status, '')) = 'PAID'
+  ) then
+    raise exception 'A paid agent commission exists for this transaction. Use the paid-commission correction workflow.';
+  end if;
+
+  if not exists (
+    select 1 from public.dv_accounting_commission_allocations a
+    where a.transaction_id = t.id
+      and a.status = 'APPROVED'
+  ) then
+    raise exception 'No approved side allocations are available to synchronize.';
+  end if;
+
+  select r.agent_id into v_primary_agent_id
+  from public.dv_accounting_transaction_representatives r
+  where r.transaction_id = t.id
+    and r.is_primary is true
+  order by r.created_at, r.id
+  limit 1;
+  v_primary_agent_id := coalesce(v_primary_agent_id, t.agent_id);
+
+  for v_agent in
+    select a.agent_id,
+           round(sum(a.gross_commission), 2) as gross_commission,
+           round(sum(a.brokerage_share), 2) as brokerage_share,
+           round(sum(a.agent_share), 2) as agent_share
+    from public.dv_accounting_commission_allocations a
+    where a.transaction_id = t.id
+      and a.status = 'APPROVED'
+    group by a.agent_id
+    order by a.agent_id
+  loop
+    select c.id into v_existing_commission_id
+    from public.dv_accounting_commissions c
+    where c.transaction_id = t.id
+      and c.agent_id = v_agent.agent_id
+      and upper(coalesce(c.status, '')) not in ('PAID', 'VOID')
+    order by c.created_at, c.id
+    limit 1
+    for update;
+
+    if v_existing_commission_id is not null then
+      update public.dv_accounting_commissions
+      set status = 'RETURNED',
+          gross_commission = v_agent.gross_commission,
+          brokerage_share = v_agent.brokerage_share,
+          agent_share = v_agent.agent_share,
+          paid_date = null
+      where id = v_existing_commission_id;
+    else
+      insert into public.dv_accounting_commissions (
+        transaction_id, agent_id, gross_commission, brokerage_share, agent_share, status
+      ) values (
+        t.id, v_agent.agent_id, v_agent.gross_commission,
+        v_agent.brokerage_share, v_agent.agent_share, 'RETURNED'
+      ) returning id into v_existing_commission_id;
+    end if;
+
+    update public.dv_accounting_commissions
+    set status = 'VOID'
+    where transaction_id = t.id
+      and agent_id = v_agent.agent_id
+      and id <> v_existing_commission_id
+      and upper(coalesce(status, '')) not in ('PAID', 'VOID');
+
+    if v_agent.agent_id = v_primary_agent_id then
+      v_primary_commission_id := v_existing_commission_id;
+    end if;
+
+    v_updated_count := v_updated_count + 1;
+    v_existing_commission_id := null;
+  end loop;
+
+  update public.dv_accounting_commissions c
+  set status = 'VOID'
+  where c.transaction_id = t.id
+    and upper(coalesce(c.status, '')) not in ('PAID', 'VOID')
+    and not exists (
+      select 1
+      from public.dv_accounting_commission_allocations a
+      where a.transaction_id = t.id
+        and a.agent_id = c.agent_id
+        and a.status = 'APPROVED'
+    );
+
+  if v_primary_commission_id is null then
+    select c.id into v_primary_commission_id
+    from public.dv_accounting_commissions c
+    where c.transaction_id = t.id
+      and upper(coalesce(c.status, '')) = 'RETURNED'
+    order by c.created_at, c.id
+    limit 1;
+  end if;
+
+  update public.dv_accounting_transactions
+  set commission_id = v_primary_commission_id,
+      commission_payroll_status = 'RETURNED'
+  where id = t.id;
+
+  return jsonb_build_object(
+    'ok', true,
+    'transaction_id', t.id,
+    'commission_id', v_primary_commission_id,
+    'updated_agent_commission_rows', v_updated_count,
+    'commission_payroll_status', 'RETURNED'
+  );
+end;
+$function$;
+
 commit;
