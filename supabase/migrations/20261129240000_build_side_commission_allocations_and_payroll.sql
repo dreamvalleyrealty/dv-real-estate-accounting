@@ -65,9 +65,27 @@ begin
     select 1
     from public.dv_accounting_commission_allocations a
     where a.transaction_id = t.id
-      and a.status in ('APPROVED', 'POSTED')
+      and a.status = 'POSTED'
   ) then
-    raise exception 'Commission allocations have already been approved. Return the commission to the transaction before changing its allocation.';
+    raise exception 'A posted agent allocation cannot be recalculated. Use the paid-commission correction workflow.';
+  end if;
+
+  if exists (
+    select 1
+    from public.dv_accounting_commission_allocations a
+    where a.transaction_id = t.id
+      and a.status = 'APPROVED'
+  ) then
+    if upper(coalesce(t.commission_payroll_status, '')) = 'RETURNED'
+       or (upper(coalesce(t.status, '')) = 'FINALIZED'
+           and upper(coalesce(t.commission_payroll_status, '')) = 'NOT_READY') then
+      update public.dv_accounting_commission_allocations
+      set status = 'VOID'
+      where transaction_id = t.id
+        and status = 'APPROVED';
+    else
+      raise exception 'Commission allocations have already been approved. Return the commission to the transaction before changing its allocation.';
+    end if;
   end if;
 
   delete from public.dv_accounting_commission_allocations
