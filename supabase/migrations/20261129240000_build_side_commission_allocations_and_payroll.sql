@@ -104,7 +104,7 @@ begin
     ) shared_agents;
 
     if v_shared_agent_count > 0
-       and t.same_agent_commission_mode not in ('SINGLE_ALLOCATION', 'SEPARATE_ALLOCATIONS') then
+       and coalesce(t.same_agent_commission_mode, '') not in ('SINGLE_ALLOCATION', 'SEPARATE_ALLOCATIONS') then
       raise exception 'Choose how to record the same agent representing both sides.';
     end if;
 
@@ -643,13 +643,13 @@ begin
   end if;
 
   select count(*) filter (where upper(coalesce(c.status, '')) = 'PAID'),
-         count(*) filter (where upper(coalesce(c.status, '')) <> 'PAID')
+         count(*) filter (where upper(coalesce(c.status, '')) not in ('PAID', 'RETURNED', 'VOID'))
   into agent_amt, gross_amt
   from public.dv_accounting_commissions c
   where c.transaction_id = t.id;
 
   v_payroll_status := case
-    when gross_amt > 0 and agent_amt = gross_amt then 'PAID'
+    when agent_amt > 0 and gross_amt = 0 then 'PAID'
     else 'NOT_READY'
   end;
 
