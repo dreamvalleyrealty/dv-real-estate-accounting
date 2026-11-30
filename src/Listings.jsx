@@ -259,7 +259,7 @@ export default function Listings({user,agentId,adminMode=false,initialSubmission
      return agentRows;
     }).catch(error=>{setError("Could not load listing directories: "+(error?.message||String(error)));return agentRows;});
    }
-  let q=supabase.from("dv_accounting_listing_submissions").select("id,company_id,agent_id,additional_agent_ids,property_address,unit_number,city,province,postal_code,mls_number,status,listing_type,property_type,property_classification,asking_price,listing_start_date,listing_expiry_date,notes,admin_notes,seller_name,seller_phone,seller_email,seller_mailing_address,additional_sellers,seller_details,created_at,updated_at").order("created_at",{ascending:false});if(isAdmin){const term=debouncedListingSearch.trim().replace(/[,%()]/g," ").replace(/\\/g," ").slice(0,80);if(term){if(directoryPromise)agentRows=await directoryPromise;const pattern="%"+term+"%";const matchingAgentIds=agentRows.filter(a=>[a.first_name,a.last_name,a.full_name,a.email,a.agent_number].filter(Boolean).join(" ").toLowerCase().includes(term.toLowerCase())).map(a=>a.id).filter(Boolean);const clauses=["property_address.ilike."+pattern,"city.ilike."+pattern,"postal_code.ilike."+pattern,"mls_number.ilike."+pattern,"status.ilike."+pattern];if(matchingAgentIds.length)clauses.push("agent_id.in.("+matchingAgentIds.join(",")+")");q=q.or(clauses.join(","));}}
+  let q=supabase.from("dv_accounting_listing_submissions").select("id,company_id,agent_id,additional_agent_ids,property_address,unit_number,city,province,postal_code,mls_number,status,status_before_cancellation,listing_type,property_type,property_classification,asking_price,listing_start_date,listing_expiry_date,notes,admin_notes,seller_name,seller_phone,seller_email,seller_mailing_address,additional_sellers,seller_details,created_at,updated_at").order("created_at",{ascending:false});if(isAdmin){const term=debouncedListingSearch.trim().replace(/[,%()]/g," ").replace(/\\/g," ").slice(0,80);if(term){if(directoryPromise)agentRows=await directoryPromise;const pattern="%"+term+"%";const matchingAgentIds=agentRows.filter(a=>[a.first_name,a.last_name,a.full_name,a.email,a.agent_number].filter(Boolean).join(" ").toLowerCase().includes(term.toLowerCase())).map(a=>a.id).filter(Boolean);const clauses=["property_address.ilike."+pattern,"city.ilike."+pattern,"postal_code.ilike."+pattern,"mls_number.ilike."+pattern,"status.ilike."+pattern];if(matchingAgentIds.length)clauses.push("agent_id.in.("+matchingAgentIds.join(",")+")");q=q.or(clauses.join(","));}}
   if(!isAdmin)q=q.eq("agent_id",agentId);if(isAdmin)q=q.range(listingPage*50,listingPage*50+50);
   const {data,error:e}=await q;if(isAdmin)setListingHasNext((data||[]).length>50);
   if(e){setError("Could not load listing submissions: "+e.message);}else{
@@ -444,29 +444,57 @@ export default function Listings({user,agentId,adminMode=false,initialSubmission
   if(previewDocument?.id===doc.id)setPreviewDocument(data);
   setRenamingDocumentId(null);setDocumentNameDraft("");setMessage("Document name updated.");setBusy(false);
  }
- async function setDocumentReviewStatus(doc,status){
-  if(!isAdmin||!doc?.id)return;
-  setBusy(true);setError("");setMessage("");
-  const {data,error:e}=await supabase.from("dv_accounting_listing_documents").update({review_status:status,reviewed_by:user?.id||null,reviewed_at:new Date().toISOString()}).eq("id",doc.id).select().single();
-  if(e){setError("Could not update document review status: "+e.message);setBusy(false);return}
-  setDocs(old=>old.map(item=>item.id===doc.id?data:item));
-  if(previewDocument?.id===doc.id)setPreviewDocument(data);
-  const approvedDocumentType=String(data.document_type||"").trim().toUpperCase();
-  const approvedRequirement=requirements.find(item=>String(item.code||"").trim().toUpperCase()===approvedDocumentType);
-  const isListingCancellationDocument=/CANCEL(LATION|LED|LING)/i.test(approvedDocumentType)||/CANCEL(LATION|LED|LING)/i.test(String(approvedRequirement?.label||""))||/CANCEL(LATION|LED|LING)/i.test(String(data.document_name||""));
-  if(status==="APPROVED"&&isListingCancellationDocument){
-   const listing=selected;
-   if(!listing?.id){setError("Cancellation document approved, but no listing is selected to cancel.");setBusy(false);return}
+ async function syncListingCancellationState(listingId){
+   if(!listingId)throw new Error("Missing listing reference for cancellation status update.");
+   const [{data:listing,error:listingError},{data:listingDocs,error:documentsError}]=await Promise.all([
+    supabase.from("dv_accounting_listing_submissions").select("*").eq("id",listingId).single(),
+    supabase.from("dv_accounting_listing_documents").select("id,document_type,document_name,review_status").eq("listing_id",listingId)
+   ]);
+   if(listingError)throw new Error("Could not load listing cancellation state: "+listingError.message);
+   if(documentsError)throw new Error("Could not verify listing cancellation documents: "+documentsError.message);
+   const isCancellationDocument=doc=>{
+    const type=String(doc.document_type||"").trim().toUpperCase();
+    const requirement=requirements.find(item=>String(item.code||"").trim().toUpperCase()===type);
+    return /CANCEL(LATION|LED|LING)/i.test(type)||/CANCEL(LATION|LED|LING)/i.test(String(requirement?.label||""))||/CANCEL(LATION|LED|LING)/i.test(String(doc.document_name||""));
+   };
+   const hasApprovedCancellation=(listingDocs||[]).some(doc=>isCancellationDocument(doc)&&String(doc.review_status||"PENDING").toUpperCase()==="APPROVED");
+   const currentStatus=String(listing.status||"").toUpperCase();
    const cancellationNote="Listing cancelled after admin approval of the seller-signed listing cancellation document.";
-   const {data:cancelledListing,error:cancelError}=await supabase.from("dv_accounting_listing_submissions").update({status:"CANCELLED",admin_notes:[String(listing.admin_notes||"").trim(),cancellationNote].filter(Boolean).join("\n"),reviewed_by:user?.id||null,reviewed_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq("id",listing.id).select().single();
-   if(cancelError){setError("Cancellation document approved, but the listing status could not be changed: "+cancelError.message);setBusy(false);return}
-   setRows(old=>old.map(row=>row.id===cancelledListing.id?cancelledListing:row));
-   setSelected(cancelledListing);setForm({...blank,...cancelledListing});
-   setMessage("Listing cancellation document approved. The listing is now CANCELLED.");
-  }else setMessage(status==="APPROVED"?"Document approved.":status==="PENDING"?"Document marked pending.":"Document marked not approved.");
-  setBusy(false);
- }
- async function saveListingReviewNote(doc,note){
+   let patch=null;
+   if(hasApprovedCancellation&&currentStatus!=="CANCELLED"){
+    patch={status:"CANCELLED",status_before_cancellation:currentStatus||null,admin_notes:[String(listing.admin_notes||"").trim(),cancellationNote].filter(Boolean).join("\n"),reviewed_by:user?.id||null,reviewed_at:new Date().toISOString(),updated_at:new Date().toISOString()};
+   }else if(!hasApprovedCancellation&&currentStatus==="CANCELLED"){
+    const restoreStatus=String(listing.status_before_cancellation||((listing.mls_number||listing.published_at)?"PUBLISHED":"APPROVED")).toUpperCase();
+    const remainingNotes=String(listing.admin_notes||"").split("\n").filter(line=>line.trim()!==cancellationNote).join("\n").trim();
+    patch={status:restoreStatus,status_before_cancellation:null,admin_notes:remainingNotes,reviewed_by:user?.id||null,reviewed_at:new Date().toISOString(),updated_at:new Date().toISOString()};
+   }
+   if(!patch)return listing;
+   const {data:updatedListing,error:updateError}=await supabase.from("dv_accounting_listing_submissions").update(patch).eq("id",listingId).select("*").single();
+   if(updateError)throw new Error("Could not synchronize listing cancellation status: "+updateError.message);
+   setRows(old=>old.map(row=>row.id===updatedListing.id?{...row,...updatedListing}:row));
+   if(selected?.id===updatedListing.id){setSelected(updatedListing);setForm({...blank,...updatedListing,...splitStreetAddress(updatedListing.property_address,updatedListing.street_number,updatedListing.street_name)});}
+   return updatedListing;
+  }
+  async function setDocumentReviewStatus(doc,status){
+   if(!isAdmin||!doc?.id)return;
+   setBusy(true);setError("");setMessage("");
+   try{
+    const {data,error:e}=await supabase.from("dv_accounting_listing_documents").update({review_status:status,reviewed_by:user?.id||null,reviewed_at:new Date().toISOString()}).eq("id",doc.id).select().single();
+    if(e)throw new Error("Could not update document review status: "+e.message);
+    setDocs(old=>old.map(item=>item.id===doc.id?data:item));
+    if(previewDocument?.id===doc.id)setPreviewDocument(data);
+    const listingId=data.listing_id||selected?.id;
+    if(listingId){
+     const listing=await syncListingCancellationState(listingId);
+     const isCancellation=/CANCEL(LATION|LED|LING)/i.test(String(data.document_type||""))||/CANCEL(LATION|LED|LING)/i.test(String(data.document_name||""));
+     if(isCancellation&&String(listing.status||"").toUpperCase()==="CANCELLED")setMessage("Cancellation document approved. The listing is now CANCELLED.");
+     else if(isCancellation)setMessage("Cancellation document is no longer approved. The listing status has been restored if no other approved cancellation document remains.");
+     else setMessage(status==="APPROVED"?"Document approved.":status==="PENDING"?"Document marked pending.":"Document marked not approved.");
+    }else setMessage(status==="APPROVED"?"Document approved.":status==="PENDING"?"Document marked pending.":"Document marked not approved.");
+   }catch(error){setError(error?.message||"Could not update document review status.");}
+   finally{setBusy(false);}
+  }
+  async function saveListingReviewNote(doc,note){
   if(!isAdmin||!doc?.id)return;
   const {data,error:e}=await supabase.from("dv_accounting_listing_documents").update({review_notes:String(note||"").trim()}).eq("id",doc.id).select().single();
   if(e){setError("Could not save the review note: "+e.message);return}
@@ -793,7 +821,27 @@ async function loadDepositHistory(listingId){
   }catch(e){setError(e?.message||"Could not delete the draft listing.")}
   finally{setBusy(false)}
  }
- async function deleteListingDocument(d){if(!canDeleteDocuments||!d?.id||!supabase)return;if(!window.confirm("Permanently delete this listing document? This cannot be undone. Confirm the file is not required for an active compliance or retention obligation."))return;setBusy(true);setError("");setMessage("");try{const{error:rowError}=await supabase.from("dv_accounting_listing_documents").delete().eq("id",d.id);if(rowError)throw new Error("Could not remove the document register entry: "+rowError.message);const{error:storageError}=await supabase.storage.from("dv-trade-documents").remove([d.storage_path]);if(storageError){setError("The document register entry was deleted, but the stored file could not be removed: "+storageError.message);await loadDocs(selected?.id);return}setDocs(old=>old.filter(x=>x.id!==d.id));if(previewDocument?.id===d.id){setPreviewDocument(null);setPreviewUrl("")}setMessage("Listing document deleted.");}catch(e){setError(e?.message||"Could not delete the listing document.")}finally{setBusy(false)}}
+ async function deleteListingDocument(d){
+   if(!canDeleteDocuments||!d?.id||!supabase)return;
+   if(!window.confirm("Permanently delete this listing document? This cannot be undone. Confirm the file is not required for an active compliance or retention obligation."))return;
+   setBusy(true);setError("");setMessage("");
+   try{
+    const{error:rowError}=await supabase.from("dv_accounting_listing_documents").delete().eq("id",d.id);
+    if(rowError)throw new Error("Could not remove the document register entry: "+rowError.message);
+    setDocs(old=>old.filter(x=>x.id!==d.id));
+    if(previewDocument?.id===d.id){setPreviewDocument(null);setPreviewUrl("")}
+    const listingId=d.listing_id||selected?.id;
+    if(listingId)await syncListingCancellationState(listingId);
+    const{error:storageError}=await supabase.storage.from("dv-trade-documents").remove([d.storage_path]);
+    if(storageError){
+     setError("The document register entry was deleted and the listing status was synchronized, but the stored file could not be removed: "+storageError.message);
+     await loadDocs(listingId);
+     return;
+    }
+    setMessage("Listing document deleted. The listing has been restored if no other approved cancellation document remains.");
+   }catch(e){setError(e?.message||"Could not delete the listing document.");}
+   finally{setBusy(false)}
+  }
  async function cancelReviewSubmission(){
   if(!selected?.id||isAdmin||String(selected.status||"").toUpperCase()!=="SUBMITTED")return;
   if(!window.confirm("Cancel this listing submission? It will return to your editable listings so you can make changes and submit it again."))return;
