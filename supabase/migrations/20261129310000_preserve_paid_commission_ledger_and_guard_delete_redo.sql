@@ -1,5 +1,5 @@
 -- Preserve paid commission history and prevent a single-agent redo from reopening a
--- transaction while another represented agent has already been paid.
+-- transaction while another represented agent still has an active commission row.
 --
 -- Issued commission cheques are accounting events. Their trust/bank ledger entries
 -- must be reversed through an explicit accounting workflow, never deleted here.
@@ -54,16 +54,18 @@ begin
     raise exception 'Linked transaction not found';
   end if;
 
-  -- Never reopen the transaction while another agent's commission remains paid.
+  -- Do not reopen one agent's commission while any other agent row is still active.
+  -- This includes unpaid and returned rows, which must not remain payable against
+  -- an allocation snapshot that is being reopened for recalculation.
   if exists (
     select 1
     from public.dv_accounting_commissions other_commission
     where other_commission.transaction_id = c.transaction_id
       and other_commission.id <> c.id
-      and upper(coalesce(other_commission.status, '')) = 'PAID'
+      and upper(coalesce(other_commission.status, '')) <> 'VOID'
   ) then
     raise exception
-      'Another agent commission on this transaction is already paid. This transaction cannot be reopened as a single-agent redo. Use the paid-commission correction process for the affected agent.';
+      'Another active agent commission exists on this transaction. A single-agent redo is not safe. Correct the transaction allocations and payroll together, while preserving any paid commission and its payment history.';
   end if;
 
   -- A settled correction is an accounting event and cannot be voided by Delete & Redo.
@@ -141,10 +143,7 @@ begin
         nullif(btrim(cheque.cheque_number), '')
       )
     where cheque.commission_id = c.id
-      and (
-        legacy_bank_entry.description ilike '%commission%'
-        or legacy_bank_entry.description ilike '%' || coalesce(t.transaction_number, '') || '%'
-      )
+
   ) then
     raise exception
       'A bank-feed transaction is linked to this cheque. Preserve the bank record and complete the accounting reversal before correcting the commission.';
