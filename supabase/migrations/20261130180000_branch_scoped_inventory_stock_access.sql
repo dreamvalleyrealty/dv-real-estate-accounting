@@ -185,7 +185,7 @@ BEGIN
   FROM public.dv_accounting_inventory_branch_stock
   WHERE item_id=p_item_id AND branch_id<>p_branch_id;
   v_available_for_branch:=greatest(0,v_item.stock_quantity-v_other_branch_total);
-  IF v_new>v_available_for_branch THEN
+  IF v_delta>0 AND v_new>v_available_for_branch THEN
     RAISE EXCEPTION 'Not enough unallocated company stock. Receive stock or reduce another branch allocation first.';
   END IF;
 
