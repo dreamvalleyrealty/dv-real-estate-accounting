@@ -434,16 +434,19 @@ begin
   select round(coalesce(sum(tc.hst_amount), 0), 2)
   into v_total_hst
   from public.dv_accounting_transaction_commissions tc
-  join public.dv_accounting_transaction_representatives r
-    on r.transaction_id = tc.transaction_id
-   and r.party_side = case
-     when t.transaction_type = 'LEASE' and tc.side = 'BUYER' then 'TENANT'
-     when t.transaction_type = 'LEASE' and tc.side = 'LISTING' then 'LANDLORD'
-     when tc.side = 'BUYER' then 'BUYER'
-     else 'SELLER'
-   end
   where tc.transaction_id = t.id
-    and coalesce(tc.amount, 0) > 0;
+    and coalesce(tc.amount, 0) > 0
+    and exists (
+      select 1
+      from public.dv_accounting_transaction_representatives r
+      where r.transaction_id = tc.transaction_id
+        and r.party_side = case
+          when t.transaction_type = 'LEASE' and tc.side = 'BUYER' then 'TENANT'
+          when t.transaction_type = 'LEASE' and tc.side = 'LISTING' then 'LANDLORD'
+          when tc.side = 'BUYER' then 'BUYER'
+          else 'SELLER'
+        end
+    );
 
   update public.dv_accounting_transactions
   set gross_commission = v_total_gross,
