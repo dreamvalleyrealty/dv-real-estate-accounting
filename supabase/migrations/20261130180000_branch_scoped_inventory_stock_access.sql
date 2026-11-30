@@ -153,7 +153,7 @@ AS $function$
 DECLARE
   v_item public.dv_accounting_inventory_items%ROWTYPE;
   v_previous numeric(12,2); v_new numeric(12,2); v_delta numeric(12,2);
-  v_global_new numeric(12,2); v_reason text:=btrim(coalesce(p_reason,''));
+  v_other_branch_total numeric(12,2); v_available_for_branch numeric(12,2); v_reason text:=btrim(coalesce(p_reason,''));
   v_movement public.dv_accounting_inventory_movements%ROWTYPE;
 BEGIN
   IF auth.uid() IS NULL OR NOT public.dv_accounting_can_manage_inventory_stock(p_branch_id) THEN
@@ -181,13 +181,17 @@ BEGIN
   v_new:=round(p_new_quantity,2);
   v_delta:=v_new-v_previous;
   IF v_delta=0 THEN RAISE EXCEPTION 'The new quantity is the same as the current quantity'; END IF;
-  v_global_new:=v_item.stock_quantity+v_delta;
-  IF v_global_new<0 THEN RAISE EXCEPTION 'This adjustment would reduce total company stock below zero'; END IF;
+  SELECT coalesce(sum(quantity),0) INTO v_other_branch_total
+  FROM public.dv_accounting_inventory_branch_stock
+  WHERE item_id=p_item_id AND branch_id<>p_branch_id;
+  v_available_for_branch:=greatest(0,v_item.stock_quantity-v_other_branch_total);
+  IF v_new>v_available_for_branch THEN
+    RAISE EXCEPTION 'Not enough unallocated company stock. Receive stock or reduce another branch allocation first.';
+  END IF;
 
   UPDATE public.dv_accounting_inventory_branch_stock
   SET quantity=v_new,updated_at=now() WHERE item_id=p_item_id AND branch_id=p_branch_id;
-  UPDATE public.dv_accounting_inventory_items
-  SET stock_quantity=v_global_new,updated_at=now() WHERE id=p_item_id;
+  -- Branch adjustments reallocate existing company stock; the company total is unchanged.
 
   INSERT INTO public.dv_accounting_inventory_movements
     (item_id,movement_type,quantity,returned_quantity,branch_id,transaction_date,status,
