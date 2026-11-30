@@ -294,6 +294,7 @@ for(const settlement of settlementRows){const amount=Number(settlement.seller_pa
  const agentNetBeforeHst=roundMoney(Math.max(0,effectiveNetPayable-buyerRebateAmount));
  const agentHstAmount=selectedAgentHstNumber?roundMoney(agentNetBeforeHst*agentHstRate/100):0;
  const agentTotalPayable=roundMoney(agentNetBeforeHst+agentHstAmount);
+ const commissionLineAmount=c=>roundMoney(c.calculation_type==="PERCENT"?(Number(form.sale_price||0)*Number(c.rate||0)/100):c.amount||0);
  const representationAgentCalculations=["BUYER","SELLER"].flatMap(side=>(sideRepresentatives[side]||[]).filter(row=>row.agent_id).map(row=>{
   const agent=agentRows.find(x=>String(x.id)===String(row.agent_id));if(!agent)return null;
   const percent=Number(row.percent||0),termSide=side==="SELLER"?"LISTING":"BUYER";
@@ -323,7 +324,7 @@ for(const settlement of settlementRows){const amount=Number(settlement.seller_pa
  // Only Dream Valley's represented side is brokerage revenue and the basis for agent payroll.
  // On a seller/landlord listing-side trade, the LISTING row is ours; on a buyer/tenant-side trade, the BUYER row is ours.
  const representedCommissionSides=new Set(["BUYER","SELLER"].filter(side=>(sideRepresentatives[side]||[]).some(row=>row.agent_id)));
- const commissionLineAmount=c=>roundMoney(c.calculation_type==="PERCENT"?(Number(form.sale_price||0)*Number(c.rate||0)/100):c.amount||0);
+
  const representedCommissionRows=commissions.filter(c=>representedCommissionSides.has(String(c.side||"").toUpperCase()==="LISTING"?"SELLER":"BUYER"));
  const inbound=representedCommissionRows.reduce((sum,c)=>sum+commissionLineAmount(c),0);
  const inboundHst=representedCommissionRows.reduce((s,c)=>s+commissionLineAmount(c)*Number(c.hst_rate||13)/100,0);
