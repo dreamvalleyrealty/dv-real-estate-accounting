@@ -66,8 +66,28 @@ AS $function$
     )
   );
 $function$;
-REVOKE ALL ON FUNCTION public.dv_accounting_can_manage_inventory_stock(uuid) FROM PUBLIC,anon;
-GRANT EXECUTE ON FUNCTION public.dv_accounting_can_manage_inventory_stock(uuid) TO authenticated;
+REVOKE ALL ON FUNCTION public.dv_accounting_can_manage_inventory_stock(uuid) FROM PUBLIC,anon,authenticated;
+
+
+CREATE OR REPLACE FUNCTION public.dv_accounting_can_manage_inventory_stock_direct()
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=''
+AS $function$
+  SELECT auth.uid() IS NOT NULL AND (
+    public.dv_accounting_current_user_role() IN ('SUPERADMIN','ADMIN')
+    OR EXISTS (
+      SELECT 1 FROM public.dv_accounting_user_permission_overrides u
+      WHERE u.user_id=auth.uid() AND u.permission_code='inventory.manage' AND u.allowed=true
+    )
+    OR EXISTS (
+      SELECT 1 FROM public.dv_accounting_user_profiles p
+      JOIN public.dv_accounting_role_permission_rules r ON upper(r.role)=upper(p.role)
+      WHERE p.user_id=auth.uid() AND p.active=true
+        AND r.permission_code='inventory.manage' AND r.allowed=true
+    )
+  );
+$function$;
+REVOKE ALL ON FUNCTION public.dv_accounting_can_manage_inventory_stock_direct() FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.dv_accounting_can_manage_inventory_stock_direct() TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.dv_accounting_set_inventory_stock_branch_access(
   p_user_id uuid,p_branch_ids uuid[]
@@ -185,11 +205,11 @@ GRANT EXECUTE ON FUNCTION public.dv_accounting_adjust_inventory_branch_stock(uui
 
 DROP POLICY IF EXISTS "Inventory managers can insert branch stock" ON public.dv_accounting_inventory_branch_stock;
 CREATE POLICY "Inventory managers can insert branch stock" ON public.dv_accounting_inventory_branch_stock
-  FOR INSERT TO authenticated WITH CHECK (public.dv_accounting_can_manage_inventory_stock(branch_id));
+  FOR INSERT TO authenticated WITH CHECK (public.dv_accounting_can_manage_inventory_stock_direct());
 DROP POLICY IF EXISTS "Inventory managers can update branch stock" ON public.dv_accounting_inventory_branch_stock;
 CREATE POLICY "Inventory managers can update branch stock" ON public.dv_accounting_inventory_branch_stock
-  FOR UPDATE TO authenticated USING (public.dv_accounting_can_manage_inventory_stock(branch_id))
-  WITH CHECK (public.dv_accounting_can_manage_inventory_stock(branch_id));
+  FOR UPDATE TO authenticated USING (public.dv_accounting_can_manage_inventory_stock_direct())
+  WITH CHECK (public.dv_accounting_can_manage_inventory_stock_direct());
 DROP POLICY IF EXISTS "Inventory managers can delete branch stock" ON public.dv_accounting_inventory_branch_stock;
 CREATE POLICY "Inventory managers can delete branch stock" ON public.dv_accounting_inventory_branch_stock
-  FOR DELETE TO authenticated USING (public.dv_accounting_can_manage_inventory_stock(branch_id));
+  FOR DELETE TO authenticated USING (public.dv_accounting_can_manage_inventory_stock_direct());
