@@ -77,6 +77,16 @@ begin
       'A settled correction exists for this commission. Keep the paid record and process any further adjustment through a new correction.';
   end if;
 
+  -- A paid commission without a cheque audit row cannot be safely classified as unpaid.
+  if not exists (
+    select 1
+    from public.dv_accounting_commission_cheques cheque
+    where cheque.commission_id = c.id
+  ) then
+    raise exception
+      'No commission cheque audit record exists for this paid commission. Keep the paid record and investigate the payment history before making a correction.';
+  end if;
+
   v_reference_prefix := 'COMMISSION-CHEQUE:';
 
   -- Issued cheques may already have been delivered to the agent, even if a ledger
