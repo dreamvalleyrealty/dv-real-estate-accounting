@@ -146,7 +146,7 @@ begin
       notes = concat_ws(
         E'\n',
         nullif(btrim(coalesce(notes, '')), ''),
-        'Voided because the related unpaid cheque record was reset by Super Admin.'
+        'Voided as part of a Super Admin commission correction.'
       )
   where commission_id = c.id
     and upper(coalesce(status, '')) = 'OPEN';
