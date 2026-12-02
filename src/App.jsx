@@ -213,7 +213,8 @@ function Dashboard({setActive,onOpenTransaction,user,permissions={},role}){
  const topRows=useMemo(()=>{
   const r=config.topAgents||{},startDate=r.start||monthStart,endDate=r.end||monthEnd;
   const eligibleStatus=s=>["CLOSED","COMPLETED","FINALIZED","CLOSEDWON","PAID"].includes(String(s||"").toUpperCase().replace(/[^A-Z]/g,""));
-  const agentMap=new Map(agents.rows.map(a=>[String(a.id),{id:String(a.id),name:agentName(a),units:0,volume:0,gci:0,listings:0,leaseListings:0,saleListings:0,tradeIds:new Set()}]));
+  const eligibleAgents=agents.rows.filter(a=>a.active===true&&!a.termination_date);
+  const agentMap=new Map(eligibleAgents.map(a=>[String(a.id),{id:String(a.id),name:agentName(a),units:0,volume:0,gci:0,listings:0,leaseListings:0,saleListings:0,tradeIds:new Set()}]));
   const linksByTx=new Map();for(const link of transactionAgents.rows){if(!link.transaction_id||!link.agent_id)continue;const key=String(link.transaction_id);if(!linksByTx.has(key))linksByTx.set(key,[]);linksByTx.get(key).push(link)}
   const commissionByTx=new Map();for(const c of commissions.rows){if(!c.transaction_id||!c.agent_id)continue;const key=String(c.transaction_id);if(!commissionByTx.has(key))commissionByTx.set(key,[]);commissionByTx.get(key).push(c)}
   const infoByTx=new Map(transactionAgentInfo.rows.filter(x=>x.transaction_id).map(x=>[String(x.transaction_id),x]));
@@ -1147,7 +1148,8 @@ function AgentRankings({onOpenTransaction,onOpenTradeSubmission,onOpenListingSub
  }
  const ranking=useMemo(()=>{
   if(!start||!end||start>end)return [];
-  const agentMap=new Map(agents.rows.map(a=>[String(a.id),{
+  const eligibleAgents=agents.rows.filter(a=>a.active===true&&!a.termination_date);
+  const agentMap=new Map(eligibleAgents.map(a=>[String(a.id),{
    id:String(a.id),name:[a.first_name,a.last_name].filter(Boolean).join(" ").trim()||a.name||a.legal_name||"Unnamed agent",
    agentNumber:a.agent_number||"",buyUnits:0,sellUnits:0,leaseUnits:0,units:0,volume:0,gci:0,
    listings:0,saleListings:0,leaseListings:0,tradeIds:new Set()
