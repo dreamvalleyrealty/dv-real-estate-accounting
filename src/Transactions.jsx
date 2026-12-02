@@ -1064,7 +1064,7 @@ async function openInvoice(tx){
    const commissionAmount=x=>{const rate=Number(x.rate||x.commission_percent||0),amount=Number(x.amount??x.commission_amount??x.gross_commission??0);return roundMoney(String(x.calculation_type||x.commission_method||"").toUpperCase()==="PERCENT"&&rate>0?Number(tx.sale_price||0)*rate/100:amount)};
    base=comm.reduce((sum,x)=>sum+commissionAmount(x),0);
    hst=comm.reduce((sum,x)=>sum+commissionAmount(x)*Number(x.hst_rate||13)/100,0);
-   lines=comm.map(x=>{const amount=commissionAmount(x),rate=String(x.calculation_type||x.commission_method||"").toUpperCase()==="PERCENT"&&Number(x.rate||x.commission_percent||0)>0?Number(x.rate||x.commission_percent):(Number(tx.sale_price||0)>0?amount/Number(tx.sale_price)*100:null);return{label:x.notes||"Commission",rate:rate===null?"":rate.toFixed(2)+"%",amount}});
+   lines=comm.map(x=>{const amount=commissionAmount(x),rate=String(x.calculation_type||x.commission_method||"").toUpperCase()==="PERCENT"&&Number(x.rate||x.commission_percent||0)>0?Number(x.rate||x.commission_percent):(Number(tx.sale_price||0)>0?amount/Number(tx.sale_price)*100:null);return{label:"Commission",rate:rate===null?"":rate.toFixed(2)+"%",amount}});
   }
   const people=p.data||[];
   const names=t=>people.filter(x=>x.person_type===t).map(x=>[x.first_name,x.last_name].filter(Boolean).join(" ").trim()||x.company_name||"").filter(Boolean).join(", ");
