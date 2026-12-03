@@ -547,7 +547,7 @@ export default function Listings({user,agentId,adminMode=false,initialSubmission
   setBusy(true);setError("");setMessage("");
   const nextStatus=currentStatus==="APPROVED_WITH_CHANGES"?"APPROVED":selected.status;
   const {data,error:e}=await supabase.from("dv_accounting_listing_submissions").update({
-   status:nextStatus,admin_notes:null,reviewed_by:user?.id||null,reviewed_at:new Date().toISOString(),updated_at:new Date().toISOString()
+   status:nextStatus,admin_notes:"",reviewed_by:user?.id||null,reviewed_at:new Date().toISOString(),updated_at:new Date().toISOString()
   }).eq("id",selected.id).select().single();
   if(e){setError("Could not clear the admin attention warning: "+e.message);setBusy(false);return}
   setSelected(data);
