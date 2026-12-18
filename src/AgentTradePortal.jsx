@@ -1161,6 +1161,7 @@ export default function AgentTradePortal({user,agentId,adminMode=false,isSuperAd
    if(!selected?.id)return;
    if(status==="APPROVED"&&(!adminMode||!selected?.id)){setError("Only an administrator can approve a saved trade submission.");return}
    if(status==="APPROVED"&&!["SUBMITTED","NEEDS_CHANGES"].includes(selected.status)){setError("Only submitted or change-requested trade submissions can be approved.");return}
+   if(status==="APPROVED"&&selectedRequiredDocumentIssues.length){setError("Approval blocked. The following required documents must be uploaded and approved, or formally waived with an audit reason: "+selectedRequiredDocumentIssues.join(", ")+".");return}
    let cooperatingBillingEmail="";
    if(status==="APPROVED"){
      const p=selected.payload||{};
